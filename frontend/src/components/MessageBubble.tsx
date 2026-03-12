@@ -73,9 +73,25 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
             {message.content}
           </p>
 
+          {/* ── Result badges ───────────────── */}
+          {!isUser && (
+            <div>
+              {message.result_count === 0 && !message.used_fallback && (
+                <p className="text-yellow-600 text-xs mt-1">
+                  ⚠️ No results found in knowledge graph
+                </p>
+              )}
+              {message.used_fallback && (
+                <p className="text-blue-500 text-xs mt-1">
+                  🔍 Answer from document text (graph had no results)
+                </p>
+              )}
+            </div>
+          )}
+
           {/* ── Expandable: Cypher Query ──── */}
           {message.cypher && (
-            <div className="mt-3">
+            <div className="mt-3 w-full max-w-full overflow-hidden">
               <button
                 onClick={() => setShowCypher(!showCypher)}
                 className="flex items-center gap-1.5 text-[10px] font-semibold
@@ -92,7 +108,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
               </button>
               {showCypher && (
                 <pre className="mt-2 p-3 rounded-xl text-[11px] font-mono overflow-x-auto
-                                animate-fade-in"
+                                animate-fade-in max-w-full w-full whitespace-pre-wrap break-words"
                   style={{
                     background: "rgba(6, 6, 14, 0.6)",
                     border: "1px solid rgba(45, 212, 191, 0.15)",
@@ -107,7 +123,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
 
           {/* ── Expandable: Graph Data ───── */}
           {message.graphData && message.graphData.length > 0 && (
-            <div className="mt-2">
+            <div className="mt-2 w-full max-w-full overflow-hidden">
               <button
                 onClick={() => setShowGraphData(!showGraphData)}
                 className="flex items-center gap-1.5 text-[10px] font-semibold
@@ -124,7 +140,7 @@ export default function MessageBubble({ message }: MessageBubbleProps) {
               </button>
               {showGraphData && (
                 <pre className="mt-2 p-3 rounded-xl text-[11px] font-mono overflow-x-auto
-                                max-h-48 overflow-y-auto animate-fade-in"
+                                max-h-48 overflow-y-auto animate-fade-in max-w-full w-full whitespace-pre-wrap break-words"
                   style={{
                     background: "rgba(6, 6, 14, 0.6)",
                     border: "1px solid rgba(196, 181, 253, 0.15)",

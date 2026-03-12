@@ -11,7 +11,7 @@ from db import get_session, close_driver
 
 # ── Constants ────────────────────────────────────────
 
-ALLOWED_EXTENSIONS = {".pdf", ".txt"}
+ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx", ".doc"}
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 
 # ── App ──────────────────────────────────────────────
@@ -43,6 +43,8 @@ class ChatResponse(BaseModel):
     answer: str
     cypher: str
     graph_data: list[dict]
+    result_count: int = 0
+    used_fallback: bool = False
 
 
 class UploadResponse(BaseModel):
@@ -74,7 +76,7 @@ async def upload(file: UploadFile = File(...)):
         if ext not in ALLOWED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid file type '{ext}'. Only .pdf and .txt files are allowed.",
+                detail=f"Invalid file type '{ext}'. Only .pdf, .txt, .docx and .doc files are allowed.",
             )
 
         # ── File size validation ──────────────────
@@ -113,13 +115,24 @@ async def upload(file: UploadFile = File(...)):
 async def chat(request: ChatRequest):
     """Ask a question against the knowledge graph."""
     try:
-        cypher, data = execute_question(request.question)
-        answer = generate_answer(request.question, data)
+        result = execute_question(request.question)
+        cypher = result.get("cypher", "")
+        data = result.get("results", [])
+        fallback_chunks = result.get("fallback_chunks", [])
+        used_fallback = result.get("used_fallback", False)
+        answer = generate_answer(
+            request.question,
+            data,
+            fallback_chunks=fallback_chunks,
+            used_fallback=used_fallback,
+        )
 
         return ChatResponse(
             answer=answer,
             cypher=cypher,
             graph_data=data,
+            result_count=len(data),
+            used_fallback=used_fallback,
         )
 
     except Exception as e:

@@ -1,14 +1,14 @@
 "use client";
-
+ 
 import React, { useRef, useState } from "react";
-
+ 
 interface ChatInputProps {
   onSend: (message: string) => void;
   onFileUpload: (file: File) => void;
   isLoading: boolean;
   isUploading: boolean;
 }
-
+ 
 export default function ChatInput({
   onSend,
   onFileUpload,
@@ -18,21 +18,21 @@ export default function ChatInput({
   const [input, setInput] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
+ 
   const handleSend = () => {
     const trimmed = input.trim();
     if (!trimmed || isLoading) return;
     onSend(trimmed);
     setInput("");
   };
-
+ 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   };
-
+ 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -41,7 +41,9 @@ export default function ChatInput({
       e.target.value = "";
     }
   };
-
+ 
+  const isActive = input.trim() && !isLoading;
+ 
   return (
     <div className="shrink-0 px-6 pb-4 pt-2">
       {/* ── File Upload Indicator ──────── */}
@@ -71,7 +73,7 @@ export default function ChatInput({
           )}
         </div>
       )}
-
+ 
       {/* ── Input Bar ─────────────────── */}
       <div
         className="rounded-2xl flex items-center gap-2 px-4 py-3"
@@ -105,7 +107,7 @@ export default function ChatInput({
           onChange={handleFileChange}
           className="hidden"
         />
-
+ 
         {/* Text Input */}
         <input
           id="chat-input"
@@ -119,7 +121,7 @@ export default function ChatInput({
                      placeholder:text-[var(--color-text-muted)] outline-none
                      disabled:opacity-50 px-4 py-3 min-h-[50px] leading-relaxed"
         />
-
+ 
         {/* Send button */}
         <button
           id="send-btn"
@@ -127,16 +129,22 @@ export default function ChatInput({
           disabled={!input.trim() || isLoading}
           className="p-3 ml-2 rounded-xl transition-all duration-300
                      disabled:opacity-20 disabled:cursor-not-allowed shrink-0"
-          style={{
-            background: input.trim() && !isLoading
-              ? "linear-gradient(135deg, #2dd4bf, #38bdf8, #a78bfa)"
-              : "rgba(100, 100, 180, 0.1)",
-            backgroundSize: "200% 200%",
-            animation: input.trim() && !isLoading ? "gradient-shift 4s ease infinite" : "none",
-            boxShadow: input.trim() && !isLoading
-              ? "0 4px 16px rgba(45, 212, 191, 0.2)"
-              : "none",
-          }}
+          style={
+            isActive
+              ? {
+                  backgroundImage: "linear-gradient(135deg, #2dd4bf, #38bdf8, #a78bfa)",
+                  backgroundSize: "200% 200%",
+                  animation: "gradient-shift 4s ease infinite",
+                  boxShadow: "0 4px 16px rgba(45, 212, 191, 0.2)",
+                }
+              : {
+                  backgroundImage: "none",
+                  backgroundColor: "rgba(100, 100, 180, 0.1)",
+                  backgroundSize: "auto",
+                  animation: "none",
+                  boxShadow: "none",
+                }
+          }
           aria-label="Send message"
         >
           <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -145,7 +153,7 @@ export default function ChatInput({
           </svg>
         </button>
       </div>
-
+ 
       {/* ── Disclaimer ────────────────── */}
       <p className="text-center text-[10px] text-[var(--color-text-muted)] mt-2">
         Answers are generated from your knowledge graph · Upload documents to expand the graph

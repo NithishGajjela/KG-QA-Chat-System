@@ -151,6 +151,8 @@ export default function Home() {
         content: data.answer,
         cypher: data.cypher,
         graphData: data.graph_data,
+        result_count: data.result_count,
+        used_fallback: data.used_fallback,
         timestamp: new Date(),
       };
 
@@ -252,7 +254,7 @@ export default function Home() {
 
   // ── Render ─────────────────────────────────────
   return (
-    <div className="flex bg-[var(--color-bg-primary)] p-4 h-screen w-screen overflow-hidden relative">
+    <div className="flex flex-row bg-[var(--color-bg-primary)] p-4 h-full w-screen overflow-hidden relative">
       {/* Mesh gradient background */}
       <div className="mesh-bg" />
 
@@ -283,8 +285,8 @@ export default function Home() {
 
       {/* ── Right Panel: Knowledge Graph ── */}
       <div
-        className={`transition-all duration-300 ease-in-out relative z-10 flex flex-col glass-graph overflow-hidden
-          ${showGraphPanel ? "w-[360px] min-w-[320px] ml-4 opacity-100" : "w-0 min-w-0 ml-0 opacity-0 border-0 shadow-none"}`}
+        className={`transition-all duration-300 ease-in-out relative z-10 flex flex-col glass-graph overflow-hidden shrink-0
+          ${showGraphPanel ? "w-[380px] opacity-100" : "w-0 opacity-0 border-0 shadow-none"}`}
       >
         {/* Graph Header */}
         <div className="shrink-0 px-6 py-4 border-b flex items-center justify-between"

@@ -62,7 +62,7 @@ export default function ChatWindow({ messages, isLoading, conversationTitle, sho
       </div>
 
       {/* ── Messages Area ─────────────────── */}
-      <div className="flex-1 overflow-y-auto px-6 py-6 space-y-4">
+      <div className="flex-1 flex flex-col overflow-y-auto px-6 py-6 pb-24 space-y-4 min-w-0">
         {messages.length === 0 && !isLoading && (
           <div className="flex flex-col items-center justify-center h-full animate-slide-up">
             {/* Animated icon */}
@@ -131,7 +131,9 @@ export default function ChatWindow({ messages, isLoading, conversationTitle, sho
         )}
 
         {messages.map((msg) => (
-          <MessageBubble key={msg.id} message={msg} />
+          <div className="mb-4 w-full">
+            <MessageBubble key={msg.id} message={msg} />
+          </div>
         ))}
 
         {isLoading && <TypingIndicator />}

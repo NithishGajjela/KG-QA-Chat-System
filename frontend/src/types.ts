@@ -6,6 +6,9 @@ export interface Message {
   content: string;
   cypher?: string;
   graphData?: Record<string, unknown>[];
+  // new fields added by backend during upgrades
+  result_count?: number;
+  used_fallback?: boolean;
   timestamp: Date;
 }
 
