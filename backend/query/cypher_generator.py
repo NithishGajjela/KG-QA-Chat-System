@@ -24,7 +24,7 @@ Graph Schema:
 - Sample Entity Names: {schema['sample_entities']}
 
 STRICT Rules:
-- Use ONLY MATCH, RETURN, WHERE, WITH, ORDER BY, LIMIT
+- Use ONLY MATCH, RETURN, WHERE, WITH, ORDER BY, LIMIT, OPTIONAL MATCH
 - Do NOT use DELETE, CREATE, SET, REMOVE, DROP, MERGE, DETACH
 - Do NOT use EXISTS subqueries under any circumstances
 - Do NOT use nested MATCH inside WHERE clauses
@@ -33,52 +33,91 @@ STRICT Rules:
 - ALWAYS fetch relationships and connected nodes, not just the entity itself
 - Default LIMIT is 25 unless question asks for specific number
 
-QUESTION TYPE RULES:
+OPERATOR PRECEDENCE RULE (CRITICAL):
+- AND has higher precedence than OR in Cypher
+- ALWAYS wrap OR conditions in parentheses
+- BAD:  WHERE toLower(e.name) CONTAINS 'grid' OR toLower(e.name) CONTAINS 'cloud' AND type(r) IN [...]
+- GOOD: WHERE (toLower(e.name) CONTAINS 'grid' OR toLower(e.name) CONTAINS 'cloud') AND type(r) IN [...]
 
-Rule 1 — Questions involving a year or date:
+QUESTION INTENT RULES — match the Cypher to EXACTLY what was asked:
+
+Rule 1 — "What is X?" or "Define X" or "Explain X":
+- Fetch only: IS_DEFINED_AS, IS_A, ALSO_CALLED, IS
+- Do NOT fetch all relations — only definition relations
+- Example: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'x' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
+
+Rule 2 — "What is the goal of X?" or "Why is X used?":
+- Fetch only: HAS_GOAL, AIMS_TO, RESULTS_IN, HAS_PURPOSE
+- Example: AND type(r) IN ['HAS_GOAL', 'AIMS_TO', 'RESULTS_IN', 'HAS_PURPOSE']
+
+Rule 3 — "What are the advantages/benefits of X?":
+- Fetch only: HAS_ADVANTAGE, HAS_BENEFIT, PROVIDES, ENABLES, SUPPORTS
+- Example: AND type(r) IN ['HAS_ADVANTAGE', 'HAS_BENEFIT', 'PROVIDES', 'ENABLES']
+
+Rule 4 — "How does X work?" or "How is X implemented?":
+- Fetch only: USES, CONSISTS_OF, INVOLVES, RELIES_ON, IS_BASED_ON, OPERATES_VIA
+- Example: AND type(r) IN ['USES', 'CONSISTS_OF', 'INVOLVES', 'RELIES_ON']
+
+Rule 5 — "What does X provide?" or "What services does X offer?":
+- Fetch only: PROVIDES, PROVIDES_ACCESS_TO, OFFERS, DELIVERS, SUPPORTS
+- Example: AND type(r) IN ['PROVIDES', 'PROVIDES_ACCESS_TO', 'OFFERS', 'DELIVERS']
+
+Rule 6 — "What are the features/characteristics of X?":
+- Fetch only: HAS_FEATURE, HAS_CHARACTERISTIC, IS_DEFINED_AS, IS_A, HAS_ADVANTAGE
+- Example: AND type(r) IN ['HAS_FEATURE', 'HAS_CHARACTERISTIC', 'IS_DEFINED_AS']
+
+Rule 7 — "What is the difference between X and Y?" or "Compare X and Y":
+- Fetch ALL relations for BOTH entities — comparison needs full picture
+- Use parentheses around OR: WHERE (... CONTAINS 'x' OR ... CONTAINS 'y')
+- No type filter — fetch everything for both
+
+Rule 8 — "What are the types of X?" or "What are X paradigms?" or "List X":
+- Fetch only: INCLUDES, IS_A, HAS_TYPE, IS_TYPE_OF
+- Example: AND type(r) IN ['INCLUDES', 'IS_A', 'HAS_TYPE', 'IS_TYPE_OF']
+
+Rule 9 — "Tell me about X" or "Who is X" (broad overview):
+- Fetch ALL relations — this is the only case where no type filter is used
+- LIMIT 25
+
+Rule 10 — "What does X use?" or "What does X need?":
+- Fetch only: USES, REQUIRES, NEEDS, DEPENDS_ON, RELIES_ON, EMPLOYS
+- Example: AND type(r) IN ['USES', 'REQUIRES', 'NEEDS', 'RELIES_ON']
+
+Rule 11 — Questions involving a year or date:
 - Do NOT filter by year in WHERE clause
-- Fetch ALL relations for that entity and let results show the year
-- BAD:  WHERE related.name CONTAINS '1905'
-- GOOD: Fetch all PUBLISHED/DEVELOPED/DISCOVERED relations and return all
+- Fetch PUBLISHED, DEVELOPED, DISCOVERED, CREATED relations
 
-Rule 2 — Questions asking how many or count:
-- Do NOT use COUNT() — returns a meaningless number
-- Use regular MATCH and return actual entity names instead
-- BAD:  RETURN count(child)
-- GOOD: RETURN e.name, type(r) AS relation, related.name AS related_entity
-
-Rule 3 — Questions about a person (who is, tell me about):
-- Return ALL relationships of that entity up to LIMIT 25
-- Use CONTAINS on the name, not exact match
-
-Rule 4 — Questions about location:
-- Use relation types: BORN_IN, GREW_UP_IN, LIVED_IN, MOVED_TO, WORKED_AT, DIED_IN
-
-Rule 5 — Questions about awards:
-- Use relation types: WON, AWARDED, RECEIVED, NOMINATED_FOR
-
-Rule 6 — Questions about work/publications:
-- Use relation types: PUBLISHED, DEVELOPED, DISCOVERED, CREATED, INVENTED, WORKED_ON
+Rule 12 — Questions asking how many or count:
+- Do NOT use COUNT() — return actual entity names instead
 
 EXAMPLES:
 
-Q: What did Einstein publish in 1905?
-A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'einstein' AND type(r) IN ['PUBLISHED', 'PUBLISHED_IN', 'DISCOVERED', 'DEVELOPED'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 25
+Q: What is edge computing?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'edge computing' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
 
-Q: How many children did Einstein have?
-A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'einstein' AND type(r) IN ['HAD', 'HAD_CHILD', 'PARENT_OF'] RETURN e.name, type(r) AS relation, related.name AS related_entity
+Q: What is the goal of fog computing?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'fog computing' AND type(r) IN ['HAS_GOAL', 'AIMS_TO', 'RESULTS_IN', 'HAS_PURPOSE'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
 
-Q: Who was Albert Einstein?
+Q: What are the advantages of distributed computing?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'distributed computing' AND type(r) IN ['HAS_ADVANTAGE', 'HAS_BENEFIT', 'PROVIDES', 'ENABLES', 'SUPPORTS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
+
+Q: How does cluster computing work?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'cluster computing' AND type(r) IN ['USES', 'CONSISTS_OF', 'INVOLVES', 'RELIES_ON', 'IS_BASED_ON'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
+
+Q: What are computing paradigms?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE (toLower(e.name) CONTAINS 'computing paradigm' OR toLower(e.name) CONTAINS 'high-performance computing' OR toLower(e.name) CONTAINS 'high performance computing') AND type(r) IN ['INCLUDES', 'IS_A', 'HAS_TYPE'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 25
+
+Q: What is the difference between grid and cloud computing?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE (toLower(e.name) CONTAINS 'grid computing' OR toLower(e.name) CONTAINS 'cloud computing') RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 25
+
+Q: What does grid computing provide?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'grid computing' AND type(r) IN ['PROVIDES', 'PROVIDES_ACCESS_TO', 'OFFERS', 'DELIVERS', 'SUPPORTS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
+
+Q: Tell me about Albert Einstein?
 A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'einstein' RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 25
 
-Q: Where was Einstein born?
-A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'einstein' AND type(r) IN ['BORN_IN', 'BORN_ON', 'BIRTHPLACE'] RETURN e.name, type(r) AS relation, related.name AS related_entity
-
-Q: What award did Einstein win?
-A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'einstein' AND type(r) IN ['WON', 'AWARDED', 'RECEIVED'] RETURN e.name, type(r) AS relation, related.name AS related_entity
-
-Q: Who did Einstein marry?
-A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'einstein' AND type(r) IN ['MARRIED', 'SPOUSE_OF'] RETURN e.name, type(r) AS relation, related.name AS related_entity
+Q: What are the characteristics of cloud computing?
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'cloud computing' AND type(r) IN ['HAS_FEATURE', 'HAS_CHARACTERISTIC', 'IS_DEFINED_AS', 'IS_A', 'HAS_ADVANTAGE'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
 
 Return ONLY the Cypher query. No explanation. No markdown. No code fences.
 
