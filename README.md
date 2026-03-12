@@ -8,12 +8,13 @@ A **Knowledge Graph Question Answering** system that converts documents into a [
 
 ## ✨ Features
 
-- **Document Ingestion** — Upload PDF or TXT files to automatically extract knowledge triples
+- **Document Ingestion** — Upload PDF, DOCX, or TXT files to automatically extract knowledge triples and text chunks
 - **Knowledge Graph Construction** — Entities and relationships are stored in Neo4j as a structured graph
+- **Vector Search Fallback** — Integrates FAISS to gracefully fall back to semantic search when graph queries yield no direct results
 - **Natural Language QA** — Ask questions in plain English; the system generates Cypher queries behind the scenes
-- **LLM-Powered, Knowledge-Grounded** — Google Gemini generates queries and answers, but only from graph data (no hallucination)
+- **LLM-Powered, Knowledge-Grounded** — Google Gemini generates queries and answers, but only from graph/document data (no hallucination)
 - **Read-Only Safety** — Cypher queries are validated to prevent any destructive operations
-- **Interactive Chat UI** — Modern chat interface with message history, file upload, and typing indicators
+- **Interactive Chat UI** — Modern chat interface with UI badges for data sourcing, message history, file upload, and typing indicators
 - **Knowledge Graph Viewer** — Visualize the graph structure directly in the UI
 
 ---
@@ -24,27 +25,39 @@ A **Knowledge Graph Question Answering** system that converts documents into a [
 | ---------- | --------------------------------- |
 | Frontend   | Next.js, React, Tailwind CSS     |
 | Backend    | Python, FastAPI                   |
-| Database   | Neo4j (Graph Database)            |
+| Database   | Neo4j (Graph) & FAISS (Vector)    |
 | AI Model   | Google Gemini API                 |
 
 ---
 
 ## 🔄 How It Works
 
-```
+```text
 ┌─────────────┐     ┌──────────────────┐     ┌──────────────┐
 │  Upload Doc  │────▶│  Extract Triples │────▶│  Store in    │
-│  (PDF/TXT)   │     │  (Gemini LLM)    │     │  Neo4j Graph │
+│(PDF/DOCX/TXT)│     │  (Gemini LLM)    │     │  Neo4j Graph │
 └─────────────┘     └──────────────────┘     └──────────────┘
+                                  │
+                                  ▼
+                            ┌──────────────┐
+                            │  Index in    │
+                            │  FAISS Vector│
+                            └──────────────┘
 
 ┌─────────────┐     ┌──────────────────┐     ┌──────────────┐     ┌──────────────┐
 │  Ask a       │────▶│  Generate Cypher │────▶│  Execute on  │────▶│  Generate    │
 │  Question    │     │  (Gemini LLM)    │     │  Neo4j       │     │  NL Answer   │
 └─────────────┘     └──────────────────┘     └──────────────┘     └──────────────┘
+                                                    │ (if no results)
+                                                    ▼
+                                             ┌──────────────┐
+                                             │  Fallback to │
+                                             │  FAISS Vector│
+                                             └──────────────┘
 ```
 
-1. **Ingestion**: Documents are split into chunks → Gemini extracts `(Entity, Relation, Entity)` triples → stored in Neo4j
-2. **Querying**: User question → Gemini generates a Cypher query → executed on Neo4j → Gemini summarizes the results in natural language
+1. **Ingestion**: Documents are split into chunks. Gemini extracts `(Entity, Relation, Entity)` triples, which are stored in Neo4j. The chunks are simultaneously embedded and stored in a FAISS vector index.
+2. **Querying**: User question → Gemini generates a Cypher query → executed on Neo4j. If graph results are empty, the system falls back to a semantic vector search. Gemini then summarizes the retrieved results (graph or vector) in natural language.
 
 ---
 
@@ -64,6 +77,10 @@ LLM_KG/
 │   │   ├── query_executor.py
 │   │   ├── schema_inspector.py
 │   │   └── answer_generator.py
+│   ├── vector_store/       # FAISS vector database integration for fallback search
+│   │   ├── embedding_utils.py
+│   │   ├── vector_index.py
+│   │   └── vector_search.py
 │   ├── utils/              # Retry logic and helpers
 │   ├── config.py           # Environment variable loading
 │   ├── db.py               # Neo4j driver setup
@@ -109,6 +126,8 @@ GEMINI_API_KEY=your_gemini_api_key_here
 NEO4J_URI=bolt://localhost:7687
 NEO4J_USER=neo4j
 NEO4J_PASSWORD=your_neo4j_password_here
+VECTOR_DB_PATH=vector_store
+EMBEDDING_MODEL=models/text-embedding-004
 ```
 
 ### 3. Start the Backend
@@ -116,7 +135,7 @@ NEO4J_PASSWORD=your_neo4j_password_here
 ```bash
 cd backend
 pip install -r requirements.txt
-
+uvicorn main:app --reload
 ```
 
 The API will be available at `http://localhost:8000`. Check health at `http://localhost:8000/health`.
@@ -134,8 +153,8 @@ The UI will be available at `http://localhost:3000`.
 ### 5. Use the App
 
 1. Open `http://localhost:3000` in your browser
-2. Upload a PDF or TXT document using the attachment button
-3. Wait for the knowledge graph to be built
+2. Upload a PDF, DOCX, or TXT document using the attachment button
+3. Wait for the knowledge graph and vector index to be built
 4. Ask questions about the document in the chat
 
 ---
