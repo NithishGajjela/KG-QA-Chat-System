@@ -1,25 +1,113 @@
 "use client";
 
-import React, { useState } from "react";
-import Header from "@/components/Header";
+import React, { useState, useCallback, useEffect } from "react";
+import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import ChatInput from "@/components/ChatInput";
-import KGViewer from "@/components/KGViewer";
-import Sidebar from "@/components/Sidebar";
-import { Message } from "@/components/MessageBubble";
+import GraphPanel from "@/components/GraphPanel";
+import { Message, Conversation } from "@/types";
+import { loadConversations, saveConversations, generateTitle } from "@/lib/storage";
 
 const API_BASE = "http://localhost:8000";
 
 export default function Home() {
-  const [messages, setMessages] = useState<Message[]>([]);
+  // ── State ──────────────────────────────────────
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [showKG, setShowKG] = useState(false);
-  const [showSidebar, setShowSidebar] = useState(false);
+  const [graphRefreshKey, setGraphRefreshKey] = useState(0);
+  const [showGraphPanel, setShowGraphPanel] = useState(true);
 
-  // ── Send chat message ─────────────────────────
+  // ── Load from localStorage on mount ────────────
+  useEffect(() => {
+    const saved = loadConversations();
+    if (saved.length > 0) {
+      setConversations(saved);
+      setActiveConversationId(saved[0].id);
+    } else {
+      createNewChat(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  // ── Persist to localStorage on change ──────────
+  useEffect(() => {
+    if (conversations.length > 0) {
+      saveConversations(conversations);
+    }
+  }, [conversations]);
+
+  // ── Helpers ────────────────────────────────────
+  const activeConversation = conversations.find((c) => c.id === activeConversationId) ?? null;
+  const activeMessages = activeConversation?.messages ?? [];
+
+  const refreshGraph = useCallback(() => {
+    setGraphRefreshKey((k) => k + 1);
+  }, []);
+
+  const updateConversation = useCallback(
+    (convId: string, updater: (conv: Conversation) => Conversation) => {
+      setConversations((prev) =>
+        prev.map((c) => (c.id === convId ? updater(c) : c))
+      );
+    },
+    []
+  );
+
+  // ── Create New Chat ────────────────────────────
+  const createNewChat = (isInitial = false) => {
+    const newConv: Conversation = {
+      id: crypto.randomUUID(),
+      title: "New Chat",
+      messages: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    setConversations((prev) => [newConv, ...prev]);
+    setActiveConversationId(newConv.id);
+
+    if (!isInitial) {
+      // save immediately for non-initial chats
+      setTimeout(() => {
+        saveConversations([newConv, ...conversations]);
+      }, 0);
+    }
+  };
+
+  // ── Select Conversation ────────────────────────
+  const handleSelectConversation = (id: string) => {
+    setActiveConversationId(id);
+  };
+
+  // ── Delete Conversation ────────────────────────
+  const handleDeleteConversation = (id: string) => {
+    setConversations((prev) => {
+      const updated = prev.filter((c) => c.id !== id);
+      if (activeConversationId === id) {
+        if (updated.length > 0) {
+          setActiveConversationId(updated[0].id);
+        } else {
+          // Create a fresh chat if all deleted
+          const newConv: Conversation = {
+            id: crypto.randomUUID(),
+            title: "New Chat",
+            messages: [],
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          setActiveConversationId(newConv.id);
+          return [newConv];
+        }
+      }
+      return updated;
+    });
+  };
+
+  // ── Send Message ───────────────────────────────
   const handleSend = async (text: string) => {
+    if (!activeConversationId) return;
+
     const userMessage: Message = {
       id: crypto.randomUUID(),
       role: "user",
@@ -27,7 +115,20 @@ export default function Home() {
       timestamp: new Date(),
     };
 
-    setMessages((prev) => [...prev, userMessage]);
+    // Add user message
+    updateConversation(activeConversationId, (conv) => {
+      const updated = {
+        ...conv,
+        messages: [...conv.messages, userMessage],
+        updatedAt: new Date(),
+      };
+      // Auto-generate title from first user message
+      if (conv.title === "New Chat") {
+        updated.title = generateTitle([...conv.messages, userMessage]);
+      }
+      return updated;
+    });
+
     setIsLoading(true);
 
     try {
@@ -44,42 +145,63 @@ export default function Home() {
 
       const data = await res.json();
 
-      const systemMessage: Message = {
+      const assistantMessage: Message = {
         id: crypto.randomUUID(),
-        role: "system",
+        role: "assistant",
         content: data.answer,
         cypher: data.cypher,
         graphData: data.graph_data,
         timestamp: new Date(),
       };
 
-      setMessages((prev) => [...prev, systemMessage]);
+      updateConversation(activeConversationId, (conv) => ({
+        ...conv,
+        messages: [...conv.messages, assistantMessage],
+        updatedAt: new Date(),
+      }));
+
+      refreshGraph();
     } catch (err) {
       const errorMessage: Message = {
         id: crypto.randomUUID(),
-        role: "system",
+        role: "assistant",
         content: `⚠️ Error: ${err instanceof Error ? err.message : "Something went wrong"}. Please make sure the backend is running and a knowledge graph has been built.`,
         timestamp: new Date(),
       };
-      setMessages((prev) => [...prev, errorMessage]);
+      updateConversation(activeConversationId, (conv) => ({
+        ...conv,
+        messages: [...conv.messages, errorMessage],
+        updatedAt: new Date(),
+      }));
     } finally {
       setIsLoading(false);
     }
   };
 
-  // ── Upload file ───────────────────────────────
-
+  // ── Upload File ────────────────────────────────
   const handleFileUpload = async (file: File) => {
+    if (!activeConversationId) return;
+
     setIsUploading(true);
 
-    // Add a user message about the upload
     const uploadMsg: Message = {
       id: crypto.randomUUID(),
       role: "user",
       content: `📄 Uploading: ${file.name}`,
       timestamp: new Date(),
     };
-    setMessages((prev) => [...prev, uploadMsg]);
+
+    updateConversation(activeConversationId, (conv) => {
+      const updated = {
+        ...conv,
+        messages: [...conv.messages, uploadMsg],
+        updatedAt: new Date(),
+      };
+      if (conv.title === "New Chat") {
+        updated.title = generateTitle([...conv.messages, uploadMsg]);
+      }
+      return updated;
+    });
 
     try {
       const formData = new FormData();
@@ -99,48 +221,58 @@ export default function Home() {
 
       const successMsg: Message = {
         id: crypto.randomUUID(),
-        role: "system",
+        role: "assistant",
         content: `✅ Knowledge graph built successfully!\n\n📊 **${data.chunks_processed}** text chunks processed\n🔗 **${data.triples_created}** triples extracted and stored\n\nYou can now ask questions about the document.`,
         timestamp: new Date(),
       };
-      setMessages((prev) => [...prev, successMsg]);
+
+      updateConversation(activeConversationId, (conv) => ({
+        ...conv,
+        messages: [...conv.messages, successMsg],
+        updatedAt: new Date(),
+      }));
+
+      refreshGraph();
     } catch (err) {
       const errorMsg: Message = {
         id: crypto.randomUUID(),
-        role: "system",
+        role: "assistant",
         content: `⚠️ Upload failed: ${err instanceof Error ? err.message : "Something went wrong"}. Make sure the backend is running at ${API_BASE}.`,
         timestamp: new Date(),
       };
-      setMessages((prev) => [...prev, errorMsg]);
+      updateConversation(activeConversationId, (conv) => ({
+        ...conv,
+        messages: [...conv.messages, errorMsg],
+        updatedAt: new Date(),
+      }));
     } finally {
       setIsUploading(false);
     }
   };
 
-  // ── Clear chat ────────────────────────────────
-
-  const handleClearChat = () => {
-    setMessages([]);
-  };
-
-  // ── Render ────────────────────────────────────
-
+  // ── Render ─────────────────────────────────────
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--color-bg-primary)]">
-      {/* Sidebar */}
+    <div className="flex bg-[var(--color-bg-primary)] p-4 h-screen w-screen overflow-hidden relative">
+      {/* Mesh gradient background */}
+      <div className="mesh-bg" />
+
       <Sidebar
-        isOpen={showSidebar}
-        onClose={() => setShowSidebar(false)}
-        onClearChat={handleClearChat}
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={handleSelectConversation}
+        onNewChat={() => createNewChat()}
+        onDeleteConversation={handleDeleteConversation}
       />
 
-      {/* Main content */}
-      <div className="flex flex-col flex-1 min-w-0">
-        <Header
-          onToggleKG={() => setShowKG(true)}
-          onToggleSidebar={() => setShowSidebar(!showSidebar)}
+      {/* ── Center Panel: Chat ───────────── */}
+      <div className="flex flex-col flex-1 min-w-0 relative z-10 glass-chat overflow-hidden ml-4">
+        <ChatWindow
+          messages={activeMessages}
+          isLoading={isLoading}
+          conversationTitle={activeConversation?.title ?? "New Chat"}
+          showGraphPanel={showGraphPanel}
+          onToggleGraph={() => setShowGraphPanel(!showGraphPanel)}
         />
-        <ChatWindow messages={messages} isLoading={isLoading} />
         <ChatInput
           onSend={handleSend}
           onFileUpload={handleFileUpload}
@@ -149,8 +281,57 @@ export default function Home() {
         />
       </div>
 
-      {/* KG Viewer Modal */}
-      <KGViewer isOpen={showKG} onClose={() => setShowKG(false)} />
+      {/* ── Right Panel: Knowledge Graph ── */}
+      <div
+        className={`transition-all duration-300 ease-in-out relative z-10 flex flex-col glass-graph overflow-hidden
+          ${showGraphPanel ? "w-[360px] min-w-[320px] ml-4 opacity-100" : "w-0 min-w-0 ml-0 opacity-0 border-0 shadow-none"}`}
+      >
+        {/* Graph Header */}
+        <div className="shrink-0 px-6 py-4 border-b flex items-center justify-between"
+          style={{ borderColor: "var(--color-graph-border)" }}>
+          <div className="flex items-center gap-3">
+            <div
+              className="w-8 h-8 rounded-lg flex items-center justify-center"
+              style={{
+                background: "rgba(196, 181, 253, 0.1)",
+                border: "1px solid rgba(196, 181, 253, 0.2)",
+              }}
+            >
+              <svg className="w-4 h-4 text-[var(--color-graph-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <circle cx="12" cy="5" r="2" />
+                <circle cx="5" cy="19" r="2" />
+                <circle cx="19" cy="19" r="2" />
+                <path d="M12 7v4M7.5 17.5L10.5 13M16.5 17.5L13.5 13" />
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[var(--color-text-primary)]">Knowledge Graph</h2>
+              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">Preview · max 30 nodes</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              id="graph-refresh-btn"
+              onClick={refreshGraph}
+              className="p-1.5 rounded-lg transition-all duration-200
+                         text-[var(--color-text-muted)] hover:text-[var(--color-graph-accent)]
+                         hover:bg-[var(--color-graph-glow)]"
+              aria-label="Refresh graph"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        {/* Graph Body */}
+        <div className="flex-1 min-h-0">
+          <GraphPanel refreshKey={graphRefreshKey} />
+        </div>
+      </div>
+
     </div>
   );
 }

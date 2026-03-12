@@ -1,12 +1,18 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+import os
 
 from ingestion.document_loader import load_document
 from ingestion.graph_builder import build_graph
 from query.query_executor import execute_question
 from query.answer_generator import generate_answer
-from db import close_driver
+from db import get_session, close_driver
+
+# ── Constants ────────────────────────────────────────
+
+ALLOWED_EXTENSIONS = {".pdf", ".txt"}
+MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 
 # ── App ──────────────────────────────────────────────
 
@@ -20,7 +26,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001", "http://127.0.0.1:3001"],
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -63,6 +69,24 @@ def health():
 async def upload(file: UploadFile = File(...)):
     """Upload a document (PDF or TXT) to build the knowledge graph."""
     try:
+        # ── File type validation ──────────────────
+        ext = os.path.splitext(file.filename or "")[1].lower()
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid file type '{ext}'. Only .pdf and .txt files are allowed.",
+            )
+
+        # ── File size validation ──────────────────
+        contents = await file.read()
+        if len(contents) > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File too large ({len(contents)} bytes). Maximum allowed size is 5 MB.",
+            )
+        # Reset file pointer so load_document can read it
+        await file.seek(0)
+
         text = load_document(file)
 
         if not text:
@@ -97,6 +121,61 @@ async def chat(request: ChatRequest):
             cypher=cypher,
             graph_data=data,
         )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── Graph Preview (read-only) ────────────────────────
+
+@app.get("/graph-preview")
+def graph_preview():
+    """
+    Return a small subgraph preview (max 30 nodes) for visualization.
+    This is a read-only endpoint — no credentials are exposed.
+    """
+    try:
+        with get_session() as session:
+            result = session.run(
+                "MATCH (n)-[r]->(m) RETURN n, r, m LIMIT 30"
+            )
+
+            nodes_map: dict[str, dict] = {}
+            edges: list[dict] = []
+
+            for record in result:
+                n = record["n"]
+                m = record["m"]
+                r = record["r"]
+
+                n_id = str(n.element_id)
+                m_id = str(m.element_id)
+
+                # Determine the best label for a node
+                n_label = (
+                    n.get("name")
+                    or n.get("title")
+                    or (list(n.labels)[0] if n.labels else "Node")
+                )
+                m_label = (
+                    m.get("name")
+                    or m.get("title")
+                    or (list(m.labels)[0] if m.labels else "Node")
+                )
+
+                nodes_map[n_id] = {"id": n_id, "label": str(n_label)}
+                nodes_map[m_id] = {"id": m_id, "label": str(m_label)}
+
+                edges.append({
+                    "source": n_id,
+                    "target": m_id,
+                    "label": r.type,
+                })
+
+            return {
+                "nodes": list(nodes_map.values()),
+                "edges": edges,
+            }
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

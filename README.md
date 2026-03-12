@@ -116,7 +116,7 @@ NEO4J_PASSWORD=your_neo4j_password_here
 ```bash
 cd backend
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+
 ```
 
 The API will be available at `http://localhost:8000`. Check health at `http://localhost:8000/health`.
