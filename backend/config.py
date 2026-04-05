@@ -17,3 +17,9 @@ TOP_K = int(os.getenv("TOP_K", "3"))
 # vector store settings
 VECTOR_DB_PATH = os.getenv("VECTOR_DB_PATH", "vector_store")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "models/text-embedding-004")
+
+# Auth / Firebase
+FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "")
+FIREBASE_PRIVATE_KEY = os.getenv("FIREBASE_PRIVATE_KEY", "")
+FIREBASE_CLIENT_EMAIL = os.getenv("FIREBASE_CLIENT_EMAIL", "")
+DEV_MODE = os.getenv("DEV_MODE", "true").lower() in ("true", "1", "yes")

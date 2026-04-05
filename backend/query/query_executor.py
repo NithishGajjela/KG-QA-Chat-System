@@ -1,14 +1,18 @@
-from db import driver
 from query.cypher_generator import generate_cypher
 from query.cypher_validator import validate_cypher
+from auth.safe_query import execute_safe_query
 from utils.retry_logic import retry_with_backoff
 
 # vector search will be imported lazily to avoid dependency if not installed
 
-def execute_question(question: str) -> dict:
+def execute_question(
+    question: str,
+    user_id: str = "dev_user",
+    document_id: str | None = None,
+) -> dict:
     """
-    Generate Cypher, execute against graph, and fallback to vector search if
-    no graph results are found. Returns a dict containing:
+    Generate Cypher, execute against graph with user isolation, and fallback
+    to vector search if no graph results are found. Returns a dict containing:
       - results: list of records (empty if none or fallback used)
       - cypher: the generated query
       - fallback_chunks: list[str] of text chunks if fallback used
@@ -19,9 +23,12 @@ def execute_question(question: str) -> dict:
         cypher = generate_cypher(q)
         cypher = validate_cypher(cypher)
 
-        with driver.session() as session:
-            result = session.run(cypher)
-            data = [record.data() for record in result]
+        # Use safe query wrapper — injects user_id filter and blocks writes
+        data = execute_safe_query(
+            cypher,
+            user_id=user_id,
+            document_id=document_id,
+        )
 
         if data:
             return {
@@ -37,7 +44,9 @@ def execute_question(question: str) -> dict:
         except ImportError:
             vector_chunks = []
         else:
-            vector_chunks = vector_search(question, top_k=3) or []
+            vector_chunks = vector_search(
+                question, top_k=3, user_id=user_id
+            ) or []
 
         if vector_chunks:
             return {

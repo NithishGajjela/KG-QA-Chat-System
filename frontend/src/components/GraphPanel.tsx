@@ -19,6 +19,7 @@ const API_BASE = "http://localhost:8000";
 
 interface GraphPanelProps {
   refreshKey: number;
+  getAuthHeaders?: () => Promise<HeadersInit>;
 }
 
 /* ── Node & Edge Styling ─────────────────────────── */
@@ -91,7 +92,7 @@ function buildEdges(graphEdges: GraphEdge[]): Edge[] {
 
 /* ── Component ────────────────────────────────────── */
 
-export default function GraphPanel({ refreshKey }: GraphPanelProps) {
+export default function GraphPanel({ refreshKey, getAuthHeaders }: GraphPanelProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "loaded" | "error">("idle");
@@ -100,7 +101,13 @@ export default function GraphPanel({ refreshKey }: GraphPanelProps) {
   const fetchGraph = useCallback(async () => {
     setStatus("loading");
     try {
-      const res = await fetch(`${API_BASE}/graph-preview`);
+      const headers: HeadersInit = {};
+      if (getAuthHeaders) {
+        const authHeaders = await getAuthHeaders();
+        Object.assign(headers, authHeaders);
+      }
+
+      const res = await fetch(`${API_BASE}/graph-preview`, { headers });
       if (!res.ok) throw new Error("Failed to fetch graph preview");
 
       const data: GraphPreviewData = await res.json();
@@ -120,7 +127,7 @@ export default function GraphPanel({ refreshKey }: GraphPanelProps) {
       setErrorMsg("Graph preview unavailable");
       setStatus("error");
     }
-  }, [setNodes, setEdges]);
+  }, [setNodes, setEdges, getAuthHeaders]);
 
   useEffect(() => {
     fetchGraph();

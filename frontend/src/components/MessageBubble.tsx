@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState } from "react";
 import { Message } from "@/types";
@@ -10,162 +10,85 @@ interface MessageBubbleProps {
 export default function MessageBubble({ message }: MessageBubbleProps) {
   const [showCypher, setShowCypher] = useState(false);
   const [showGraphData, setShowGraphData] = useState(false);
-
   const isUser = message.role === "user";
 
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"} animate-fade-in`}>
-      <div className="flex items-start gap-4 max-w-[85%]">
-        {/* Avatar */}
+      <div className={`flex ${isUser ? "flex-row-reverse" : "flex-row"} gap-3 items-end max-w-[95%]`}> 
         {!isUser && (
-          <div
-            className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center mt-1"
-            style={{
-              background: "linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(196, 181, 253, 0.15))",
-              border: "1px solid rgba(139, 92, 246, 0.3)",
-            }}
-          >
-            <svg className="w-5 h-5 text-[var(--color-assistant-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round"
-                d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.455 2.456L21.75 6l-1.036.259a3.375 3.375 0 00-2.455 2.456z" />
-            </svg>
+          <div className="w-11 h-11 rounded-3xl bg-[rgba(59,130,246,0.12)] border border-[rgba(59,130,246,0.2)] flex items-center justify-center text-[var(--color-graph-accent)]">
+            <span className="text-base font-semibold">KG</span>
           </div>
         )}
 
-        {/* Content bubble */}
-        <div
-          className={`rounded-2xl px-5 py-4 shadow-sm ${
-            isUser
-              ? "rounded-br-md"
-              : "rounded-bl-md"
-          }`}
-          style={
-            isUser
-              ? {
-                  background: "var(--color-user-bubble)",
-                  border: "1px solid var(--color-user-bubble-border)",
-                }
-              : {
-                  background: "var(--color-assistant-bubble)",
-                  border: "1px solid var(--color-assistant-bubble-border)",
-                }
-          }
-        >
-          {/* Role label + timestamp */}
-          <div className="flex items-center gap-2 mb-2">
-            <span
-              className={`text-xs font-semibold uppercase tracking-wider ${
-                isUser ? "text-[var(--color-user-accent)]" : "text-[var(--color-assistant-accent)]"
-              }`}
-            >
-              {isUser ? "You" : "KG Assistant"}
-            </span>
+        <div className={`rounded-[32px] border p-5 max-w-full break-words ${isUser ? "bg-[var(--color-user-bubble)] border-[var(--color-user-bubble-border)] text-white" : "bg-[var(--color-assistant-bubble)] border-[var(--color-assistant-bubble-border)] text-[var(--color-text-primary)]"}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <div>
+              <p className={`text-[11px] font-semibold uppercase tracking-[0.22em] ${isUser ? "text-[var(--color-user-accent)]" : "text-[var(--color-assistant-accent)]"}`}>
+                {isUser ? "You" : "KG Assistant"}
+              </p>
+            </div>
             <span className="text-[10px] text-[var(--color-text-muted)]">
-              {message.timestamp.toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
+              {message.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </span>
           </div>
 
-          {/* Message text */}
-          <p className="text-base leading-relaxed whitespace-pre-wrap text-[var(--color-text-primary)]">
-            {message.content}
-          </p>
+          <p className="text-base leading-7 whitespace-pre-wrap break-words">{message.content}</p>
 
-          {/* ── Result badges ───────────────── */}
           {!isUser && (
-            <div>
-              {message.result_count === 0 && !message.used_fallback && (
-                <p className="text-yellow-600 text-xs mt-1">
-                  ⚠️ No results found in knowledge graph
-                </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {message.source && (
+                <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]" style={{ borderColor: message.source === "graph" ? "rgba(59,130,246,0.25)" : "rgba(56,189,248,0.25)", background: message.source === "graph" ? "rgba(59,130,246,0.08)" : "rgba(56,189,248,0.08)", color: message.source === "graph" ? "#93c5fd" : "#7dd3fc" }}>
+                  {message.source === "graph" ? "Graph" : "Vector"}
+                </span>
+              )}
+              {message.result_count !== undefined && (
+                <span className="inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]" style={{ borderColor: message.result_count >= 5 ? "rgba(52,211,153,0.25)" : message.result_count >= 2 ? "rgba(251,191,36,0.25)" : "rgba(239,68,68,0.25)", background: message.result_count >= 5 ? "rgba(52,211,153,0.08)" : message.result_count >= 2 ? "rgba(251,191,36,0.08)" : "rgba(239,68,68,0.08)", color: message.result_count >= 5 ? "#34d399" : message.result_count >= 2 ? "#fbbf24" : "#ef4444" }}>
+                  {message.result_count >= 5 ? "High" : message.result_count >= 2 ? "Medium" : "Low"} confidence
+                </span>
               )}
               {message.used_fallback && (
-                <p className="text-blue-500 text-xs mt-1">
-                  🔍 Answer from document text (graph had no results)
-                </p>
+                <span className="inline-flex items-center rounded-full border border-[rgba(56,189,248,0.25)] bg-[rgba(56,189,248,0.08)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#7dd3fc]">
+                  Fallback
+                </span>
               )}
             </div>
           )}
 
-          {/* ── Expandable: Cypher Query ──── */}
           {message.cypher && (
-            <div className="mt-3 w-full max-w-full overflow-hidden">
+            <div className="mt-4">
               <button
                 onClick={() => setShowCypher(!showCypher)}
-                className="flex items-center gap-1.5 text-[10px] font-semibold
-                           text-[var(--color-sidebar-accent)] hover:text-[var(--color-sidebar-accent-hover)]
-                           transition-colors"
+                className="inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] transition-colors"
               >
-                <svg
-                  className={`w-3 h-3 transition-transform duration-200 ${showCypher ? "rotate-90" : ""}`}
-                  fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                </svg>
-                Cypher Query
+                <span>{showCypher ? "Hide" : "View"} Cypher</span>
               </button>
+
               {showCypher && (
-                <pre className="mt-2 p-3 rounded-xl text-[11px] font-mono overflow-x-auto
-                                animate-fade-in max-w-full w-full whitespace-pre-wrap break-words"
-                  style={{
-                    background: "rgba(6, 6, 14, 0.6)",
-                    border: "1px solid rgba(45, 212, 191, 0.15)",
-                    color: "var(--color-success)",
-                  }}
-                >
+                <pre className="mt-3 overflow-x-auto rounded-3xl border border-[var(--color-border)] bg-[rgba(15,23,42,0.9)] p-4 text-[11px] leading-6 text-[var(--color-text-secondary)] break-words">
                   {message.cypher}
                 </pre>
               )}
             </div>
           )}
 
-          {/* ── Expandable: Graph Data ───── */}
           {message.graphData && message.graphData.length > 0 && (
-            <div className="mt-2 w-full max-w-full overflow-hidden">
+            <div className="mt-4">
               <button
                 onClick={() => setShowGraphData(!showGraphData)}
-                className="flex items-center gap-1.5 text-[10px] font-semibold
-                           text-[var(--color-graph-accent)] hover:brightness-125
-                           transition-all"
+                className="inline-flex items-center gap-2 text-[11px] font-semibold text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] transition-colors"
               >
-                <svg
-                  className={`w-3 h-3 transition-transform duration-200 ${showGraphData ? "rotate-90" : ""}`}
-                  fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                </svg>
-                Graph Data ({message.graphData.length} results)
+                <span>{showGraphData ? "Hide" : "View"} Graph Data</span>
               </button>
+
               {showGraphData && (
-                <pre className="mt-2 p-3 rounded-xl text-[11px] font-mono overflow-x-auto
-                                max-h-48 overflow-y-auto animate-fade-in max-w-full w-full whitespace-pre-wrap break-words"
-                  style={{
-                    background: "rgba(6, 6, 14, 0.6)",
-                    border: "1px solid rgba(196, 181, 253, 0.15)",
-                    color: "var(--color-text-secondary)",
-                  }}
-                >
+                <pre className="mt-3 max-h-48 overflow-y-auto rounded-3xl border border-[var(--color-border)] bg-[rgba(15,23,42,0.9)] p-4 text-[11px] leading-6 text-[var(--color-text-secondary)] break-words">
                   {JSON.stringify(message.graphData, null, 2)}
                 </pre>
               )}
             </div>
           )}
         </div>
-
-        {/* User avatar */}
-        {isUser && (
-          <div
-            className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center mt-1 text-xs font-bold text-white shadow-sm"
-            style={{
-              background: "linear-gradient(135deg, #388ef8, #60a5fa)",
-              border: "1px solid rgba(56, 142, 248, 0.4)",
-            }}
-          >
-            U
-          </div>
-        )}
       </div>
     </div>
   );

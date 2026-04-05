@@ -42,9 +42,9 @@ OPERATOR PRECEDENCE RULE (CRITICAL):
 QUESTION INTENT RULES — match the Cypher to EXACTLY what was asked:
 
 Rule 1 — "What is X?" or "Define X" or "Explain X":
-- Fetch only: IS_DEFINED_AS, IS_A, ALSO_CALLED, IS
-- Do NOT fetch all relations — only definition relations
-- Example: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'x' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
+- Fetch: IS_DEFINED_AS, IS_A, ALSO_CALLED, IS, INVOLVES, USES, SUPPORTS, DELIVERS, PROVISIONS, HAS_GOAL, ENABLES, PROVIDES, MOVES_PROCESSES_TO, RESULTS_IN, RUNS, BUILDS, REDUCES, REQUIRES, RELIES_ON, ACTS_AS, EXTENDS_TO, ALLOWS
+- Fetch enough to give a complete definition — not just IS_A
+- Example: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'x' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS', 'INVOLVES', 'USES', 'SUPPORTS', 'DELIVERS', 'PROVISIONS', 'HAS_GOAL', 'ENABLES', 'PROVIDES', 'MOVES_PROCESSES_TO', 'RESULTS_IN', 'RUNS', 'BUILDS', 'REDUCES', 'REQUIRES', 'RELIES_ON', 'ACTS_AS', 'EXTENDS_TO', 'ALLOWS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 15
 
 Rule 2 — "What is the goal of X?" or "Why is X used?":
 - Fetch only: HAS_GOAL, AIMS_TO, RESULTS_IN, HAS_PURPOSE
@@ -93,7 +93,7 @@ Rule 12 — Questions asking how many or count:
 EXAMPLES:
 
 Q: What is edge computing?
-A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'edge computing' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10
+A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'edge computing' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS', 'INVOLVES', 'USES', 'HAS_GOAL', 'ENABLES', 'PROVIDES', 'DELIVERS', 'SUPPORTS', 'PROVISIONS', 'MOVES_PROCESSES_TO', 'RESULTS_IN', 'RUNS', 'BUILDS', 'REDUCES'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 15
 
 Q: What is the goal of fog computing?
 A: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'fog computing' AND type(r) IN ['HAS_GOAL', 'AIMS_TO', 'RESULTS_IN', 'HAS_PURPOSE'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 10

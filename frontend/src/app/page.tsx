@@ -1,17 +1,21 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useCallback, useEffect } from "react";
 import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import ChatInput from "@/components/ChatInput";
 import GraphPanel from "@/components/GraphPanel";
+import AuthGuard from "@/components/AuthGuard";
 import { Message, Conversation } from "@/types";
 import { loadConversations, saveConversations, generateTitle } from "@/lib/storage";
+import { useAuth } from "@/lib/auth";
 
 const API_BASE = "http://localhost:8000";
 
-export default function Home() {
-  // ── State ──────────────────────────────────────
+function HomeContent() {
+  const { user, getIdToken, signOut, isDevMode } = useAuth();
+
+  // ── State ──────────────────────────────────
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -38,7 +42,19 @@ export default function Home() {
     }
   }, [conversations]);
 
-  // ── Helpers ────────────────────────────────────
+  // ── Auth Headers Helper ──────────────────────
+  const getAuthHeaders = useCallback(async (): Promise<HeadersInit> => {
+    const headers: HeadersInit = {};
+    try {
+      const token = await getIdToken();
+      headers["Authorization"] = `Bearer ${token}`;
+    } catch {
+      // Dev mode or not authenticated — no token
+    }
+    return headers;
+  }, [getIdToken]);
+
+  // ── Helpers ─────────────────────────────────
   const activeConversation = conversations.find((c) => c.id === activeConversationId) ?? null;
   const activeMessages = activeConversation?.messages ?? [];
 
@@ -55,7 +71,7 @@ export default function Home() {
     []
   );
 
-  // ── Create New Chat ────────────────────────────
+  // ── Create New Chat ─────────────────────────
   const createNewChat = (isInitial = false) => {
     const newConv: Conversation = {
       id: crypto.randomUUID(),
@@ -68,19 +84,18 @@ export default function Home() {
     setActiveConversationId(newConv.id);
 
     if (!isInitial) {
-      // save immediately for non-initial chats
       setTimeout(() => {
         saveConversations([newConv, ...conversations]);
       }, 0);
     }
   };
 
-  // ── Select Conversation ────────────────────────
+  // ── Select Conversation ─────────────────────
   const handleSelectConversation = (id: string) => {
     setActiveConversationId(id);
   };
 
-  // ── Delete Conversation ────────────────────────
+  // ── Delete Conversation ─────────────────────
   const handleDeleteConversation = (id: string) => {
     setConversations((prev) => {
       const updated = prev.filter((c) => c.id !== id);
@@ -88,7 +103,6 @@ export default function Home() {
         if (updated.length > 0) {
           setActiveConversationId(updated[0].id);
         } else {
-          // Create a fresh chat if all deleted
           const newConv: Conversation = {
             id: crypto.randomUUID(),
             title: "New Chat",
@@ -104,7 +118,7 @@ export default function Home() {
     });
   };
 
-  // ── Send Message ───────────────────────────────
+  // ── Send Message ───────────────────────────
   const handleSend = async (text: string) => {
     if (!activeConversationId) return;
 
@@ -122,7 +136,6 @@ export default function Home() {
         messages: [...conv.messages, userMessage],
         updatedAt: new Date(),
       };
-      // Auto-generate title from first user message
       if (conv.title === "New Chat") {
         updated.title = generateTitle([...conv.messages, userMessage]);
       }
@@ -132,10 +145,18 @@ export default function Home() {
     setIsLoading(true);
 
     try {
+      const authHeaders = await getAuthHeaders();
+
       const res = await fetch(`${API_BASE}/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: text }),
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
+        body: JSON.stringify({
+          question: text,
+          session_id: activeConversationId,
+        }),
       });
 
       if (!res.ok) {
@@ -153,6 +174,7 @@ export default function Home() {
         graphData: data.graph_data,
         result_count: data.result_count,
         used_fallback: data.used_fallback,
+        source: data.source || (data.used_fallback ? "vector" : "graph"),
         timestamp: new Date(),
       };
 
@@ -180,7 +202,7 @@ export default function Home() {
     }
   };
 
-  // ── Upload File ────────────────────────────────
+  // ── Upload File ─────────────────────────────
   const handleFileUpload = async (file: File) => {
     if (!activeConversationId) return;
 
@@ -206,11 +228,15 @@ export default function Home() {
     });
 
     try {
+      const authHeaders = await getAuthHeaders();
       const formData = new FormData();
       formData.append("file", file);
 
       const res = await fetch(`${API_BASE}/upload`, {
         method: "POST",
+        headers: {
+          ...authHeaders,
+        },
         body: formData,
       });
 
@@ -224,7 +250,7 @@ export default function Home() {
       const successMsg: Message = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: `✅ Knowledge graph built successfully!\n\n📊 **${data.chunks_processed}** text chunks processed\n🔗 **${data.triples_created}** triples extracted and stored\n\nYou can now ask questions about the document.`,
+        content: `✅ Knowledge graph built successfully!\n\n📊 **${data.chunks_processed}** text chunks processed\n🔗 **${data.triples_created}** triples extracted and stored\n📄 Document ID: \`${data.document_id}\`\n\nYou can now ask questions about the document.`,
         timestamp: new Date(),
       };
 
@@ -252,88 +278,87 @@ export default function Home() {
     }
   };
 
-  // ── Render ─────────────────────────────────────
+  // ── Render ─────────────────────────────────
+  const gridColsClass = showGraphPanel
+    ? "lg:grid-cols-[280px_minmax(0,1fr)_360px]"
+    : "lg:grid-cols-[280px_minmax(0,1fr)]";
+
   return (
-    <div className="flex flex-row bg-[var(--color-bg-primary)] p-4 h-full w-screen overflow-hidden relative">
-      {/* Mesh gradient background */}
-      <div className="mesh-bg" />
-
-      <Sidebar
-        conversations={conversations}
-        activeConversationId={activeConversationId}
-        onSelectConversation={handleSelectConversation}
-        onNewChat={() => createNewChat()}
-        onDeleteConversation={handleDeleteConversation}
-      />
-
-      {/* ── Center Panel: Chat ───────────── */}
-      <div className="flex flex-col flex-1 min-w-0 relative z-10 glass-chat overflow-hidden ml-4">
-        <ChatWindow
-          messages={activeMessages}
-          isLoading={isLoading}
-          conversationTitle={activeConversation?.title ?? "New Chat"}
-          showGraphPanel={showGraphPanel}
-          onToggleGraph={() => setShowGraphPanel(!showGraphPanel)}
+    <div className="h-screen bg-[var(--color-bg-primary)] px-4 py-6">
+      <div className={`relative mx-auto grid h-full max-w-[1500px] gap-6 items-stretch grid-cols-1 ${gridColsClass}`}>
+        <Sidebar
+          conversations={conversations}
+          activeConversationId={activeConversationId}
+          onSelectConversation={handleSelectConversation}
+          onNewChat={() => createNewChat()}
+          onDeleteConversation={handleDeleteConversation}
+          user={user}
+          onSignOut={signOut}
+          isDevMode={isDevMode}
         />
-        <ChatInput
-          onSend={handleSend}
-          onFileUpload={handleFileUpload}
-          isLoading={isLoading}
-          isUploading={isUploading}
-        />
-      </div>
 
-      {/* ── Right Panel: Knowledge Graph ── */}
-      <div
-        className={`transition-all duration-300 ease-in-out relative z-10 flex flex-col glass-graph overflow-hidden shrink-0
-          ${showGraphPanel ? "w-[380px] opacity-100" : "w-0 opacity-0 border-0 shadow-none"}`}
-      >
-        {/* Graph Header */}
-        <div className="shrink-0 px-6 py-4 border-b flex items-center justify-between"
-          style={{ borderColor: "var(--color-graph-border)" }}>
-          <div className="flex items-center gap-3">
-            <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center"
-              style={{
-                background: "rgba(196, 181, 253, 0.1)",
-                border: "1px solid rgba(196, 181, 253, 0.2)",
-              }}
-            >
-              <svg className="w-4 h-4 text-[var(--color-graph-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <circle cx="12" cy="5" r="2" />
-                <circle cx="5" cy="19" r="2" />
-                <circle cx="19" cy="19" r="2" />
-                <path d="M12 7v4M7.5 17.5L10.5 13M16.5 17.5L13.5 13" />
-              </svg>
-            </div>
-            <div>
-              <h2 className="text-sm font-bold text-[var(--color-text-primary)]">Knowledge Graph</h2>
-              <p className="text-xs text-[var(--color-text-muted)] mt-0.5">Preview · max 30 nodes</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              id="graph-refresh-btn"
-              onClick={refreshGraph}
-              className="p-1.5 rounded-lg transition-all duration-200
-                         text-[var(--color-text-muted)] hover:text-[var(--color-graph-accent)]
-                         hover:bg-[var(--color-graph-glow)]"
-              aria-label="Refresh graph"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round"
-                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-            </button>
-          </div>
+        <div className="flex flex-col h-full min-h-0 min-w-0 relative z-10 overflow-hidden rounded-[32px] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[0_30px_80px_-40px_rgba(15,23,42,0.8)]">
+          <ChatWindow
+            messages={activeMessages}
+            isLoading={isLoading}
+            conversationTitle={activeConversation?.title ?? "New Chat"}
+            showGraphPanel={showGraphPanel}
+            onToggleGraph={() => setShowGraphPanel(!showGraphPanel)}
+          />
+          <ChatInput
+            onSend={handleSend}
+            onFileUpload={handleFileUpload}
+            isLoading={isLoading}
+            isUploading={isUploading}
+          />
         </div>
 
-        {/* Graph Body */}
-        <div className="flex-1 min-h-0">
-          <GraphPanel refreshKey={graphRefreshKey} />
-        </div>
-      </div>
+        {showGraphPanel && (
+          <div className="relative z-10 flex flex-col h-full min-h-0 overflow-hidden rounded-[32px] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[0_30px_80px_-40px_rgba(15,23,42,0.8)]">
+            <div className="shrink-0 px-6 py-4 border-b border-[var(--color-graph-border)] bg-[rgba(15,23,42,0.8)]">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center bg-[rgba(59,130,246,0.1)] border border-[rgba(59,130,246,0.2)]">
+                  <svg className="w-4 h-4 text-[var(--color-graph-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <circle cx="12" cy="5" r="2" />
+                    <circle cx="5" cy="19" r="2" />
+                    <circle cx="19" cy="19" r="2" />
+                    <path d="M12 7v4M7.5 17.5L10.5 13M16.5 17.5L13.5 13" />
+                  </svg>
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">Knowledge Graph</h2>
+                  <p className="text-xs text-[var(--color-text-muted)] mt-0.5">Preview · max 30 nodes</p>
+                </div>
+              </div>
+              <button
+                id="graph-refresh-btn"
+                onClick={refreshGraph}
+                className="p-2 rounded-2xl text-[var(--color-text-muted)] transition hover:text-[var(--color-accent)] hover:bg-[rgba(59,130,246,0.12)]"
+                aria-label="Refresh graph"
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round"
+                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              </button>
+            </div>
+          </div>
 
+          <div className="flex-1 min-h-0">
+            <GraphPanel refreshKey={graphRefreshKey} getAuthHeaders={getAuthHeaders} />
+          </div>
+        </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+export default function Home() {
+  return (
+    <AuthGuard>
+      <HomeContent />
+    </AuthGuard>
   );
 }
