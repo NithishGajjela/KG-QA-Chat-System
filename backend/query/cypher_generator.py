@@ -4,16 +4,187 @@ from google import genai
 from config import GEMINI_API_KEY, MODEL_NAME
 from query.schema_inspector import get_schema
 
+# <<< NEW >>> — consistent with triple_extractor.py and entity_normalizer.py
+from utils.ontology_loader import load_ontology
+
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 
-def generate_cypher(question: str, max_retries: int = 3) -> str:
+# <<< NEW >>> ──────────────────────────────────────────────────────────────────
+# The 12 intent rules that were hardcoded in the prompt, now as a data
+# structure. Keys match the rule names; values are the relation lists.
+# The prompt now only receives the ONE rule that matched — not all 12.
+#
+# "broad" is the fallback (Rule 9 — "tell me about X") — no filter applied.
+# ──────────────────────────────────────────────────────────────────────────────
+INTENT_RULES: dict[str, dict] = {
+    "definition": {
+        "triggers": ["what is", "define ", "explain ", "what are ", "meaning of"],
+        "relations": [
+            "IS_DEFINED_AS", "IS_A", "ALSO_CALLED", "IS", "INVOLVES", "USES",
+            "SUPPORTS", "DELIVERS", "PROVISIONS", "HAS_GOAL", "ENABLES",
+            "PROVIDES", "MOVES_PROCESSES_TO", "RESULTS_IN", "RUNS", "BUILDS",
+            "REDUCES", "REQUIRES", "RELIES_ON", "ACTS_AS", "EXTENDS_TO", "ALLOWS",
+        ],
+        "limit": 15,
+        "description": "definition / explanation",
+    },
+    "goal": {
+        "triggers": ["goal of", "purpose of", "why is", "why use", "why was"],
+        "relations": ["HAS_GOAL", "AIMS_TO", "RESULTS_IN", "HAS_PURPOSE"],
+        "limit": 10,
+        "description": "goal / purpose",
+    },
+    "advantage": {
+        "triggers": ["advantage", "benefit", "pros of", "strength of"],
+        "relations": ["HAS_ADVANTAGE", "HAS_BENEFIT", "PROVIDES", "ENABLES", "SUPPORTS"],
+        "limit": 10,
+        "description": "advantages / benefits",
+    },
+    "mechanism": {
+        "triggers": ["how does", "how is", "how do", "how are", "how was", "implemented"],
+        "relations": ["USES", "CONSISTS_OF", "INVOLVES", "RELIES_ON", "IS_BASED_ON", "OPERATES_VIA"],
+        "limit": 10,
+        "description": "mechanism / implementation",
+    },
+    "services": {
+        "triggers": ["what does", "what do", "what service", "what does it offer", "what does it provide"],
+        "relations": ["PROVIDES", "PROVIDES_ACCESS_TO", "OFFERS", "DELIVERS", "SUPPORTS"],
+        "limit": 10,
+        "description": "services / offerings",
+    },
+    "features": {
+        "triggers": ["feature", "characteristic", "property", "attribute", "capability"],
+        "relations": ["HAS_FEATURE", "HAS_CHARACTERISTIC", "IS_DEFINED_AS", "IS_A", "HAS_ADVANTAGE"],
+        "limit": 10,
+        "description": "features / characteristics",
+    },
+    "comparison": {
+        "triggers": ["difference between", "compare", "contrast", "versus", " vs ", "vs."],
+        "relations": [],          # empty = no type(r) filter, fetch everything
+        "limit": 25,
+        "description": "comparison",
+    },
+    "types": {
+        "triggers": ["types of", "kinds of", "categories of", "list ", "paradigm", "what are the "],
+        "relations": ["INCLUDES", "IS_A", "HAS_TYPE", "IS_TYPE_OF"],
+        "limit": 25,
+        "description": "types / categories",
+    },
+    "usage": {
+        "triggers": ["what does it use", "what does x use", "what does x need", "uses what", "needs what", "requires what"],
+        "relations": ["USES", "REQUIRES", "NEEDS", "DEPENDS_ON", "RELIES_ON", "EMPLOYS"],
+        "limit": 10,
+        "description": "usage / dependencies",
+    },
+    "temporal": {
+        "triggers": ["when was", "what year", "in which year", "when did", "when were"],
+        "relations": ["PUBLISHED", "DEVELOPED", "DISCOVERED", "CREATED"],
+        "limit": 10,
+        "description": "temporal / dates",
+    },
+    "count": {
+        "triggers": ["how many", "count of", "number of"],
+        "relations": [],          # empty = no type filter, return names not COUNT()
+        "limit": 25,
+        "description": "count / enumeration",
+    },
+    "broad": {
+        "triggers": ["tell me about", "who is", "about "],
+        "relations": [],          # empty = fetch everything
+        "limit": 25,
+        "description": "broad overview",
+    },
+}
+
+
+def detect_intent(question: str) -> str:
+    """
+    Maps a natural language question to one of the INTENT_RULES keys.
+
+    Scans trigger phrases in definition order — first match wins.
+    Falls back to "broad" when nothing matches, which applies no
+    relation filter (equivalent to Rule 9 in the original prompt).
+    """
+    q = question.lower().strip()
+
+    # <<< NOTE >>> comparison checked before definition because
+    # "what is the difference between X and Y" contains "what is"
+    # — without this ordering it would wrongly match "definition".
+    priority_order = [
+        "comparison", "goal", "advantage", "mechanism", "features",
+        "services", "types", "usage", "temporal", "count",
+        "definition", "broad",
+    ]
+
+    for intent_key in priority_order:
+        rule = INTENT_RULES[intent_key]
+        for trigger in rule["triggers"]:
+            if trigger in q:
+                return intent_key
+
+    return "broad"
+
+
+def build_relation_filter(relations: list[str], domain: str) -> str:
+    """
+    Builds the type(r) IN [...] clause string for the Cypher WHERE block.
+
+    Merges intent relations with domain-specific ontology relations so the
+    query covers both generic and domain-specific edge types.
+    Returns an empty string when no filtering should be applied (comparison,
+    broad overview, count questions).
+    """
+    if not relations:
+        return ""
+
+    # merge with domain ontology — converts ontology snake_case to UPPER_CASE
+    # to match the relation naming convention used in the graph
+    domain_relations = [r.upper() for r in load_ontology(domain)]
+    merged = list(dict.fromkeys(relations + domain_relations))  # dedup, preserve order
+
+    rel_list = ", ".join(f"'{r}'" for r in merged)
+    return f"AND type(r) IN [{rel_list}]"
+# <<< END NEW >>> ──────────────────────────────────────────────────────────────
+
+
+# <<< MODIFIED >>> — added `domain` parameter; prompt trimmed to intent-specific
+#                   hint only; all other logic (retry, strip, safety) unchanged
+def generate_cypher(question: str, domain: str = "general", max_retries: int = 3) -> str:
     """
     Use LLM to generate a Cypher query from a natural language question.
     Provides graph schema and sample entities as context.
+
+    NEW: domain-aware intent detection injects only the relevant relation
+    filter into the prompt instead of all 12 rules.
     """
     schema = get_schema()
 
+    # <<< NEW >>> resolve intent and build the focused hint
+    intent     = detect_intent(question)
+    rule       = INTENT_RULES[intent]
+    rel_filter = build_relation_filter(rule["relations"], domain)
+    limit      = rule["limit"]
+
+    # Plain-English hint shown to the LLM — one line, intent-specific
+    if rel_filter:
+        intent_hint = (
+            f"This question is about '{rule['description']}'. "
+            f"Use this relation filter in your WHERE clause: {rel_filter}. "
+            f"LIMIT {limit}."
+        )
+    else:
+        # comparison / broad / count — no filter, just a limit reminder
+        intent_hint = (
+            f"This question is a '{rule['description']}' query. "
+            f"Do NOT filter by relation type — fetch all relations. "
+            f"LIMIT {limit}."
+        )
+    # <<< END NEW >>>
+
+    # <<< MODIFIED >>> prompt — replaced the 12-rule block with {intent_hint}.
+    #                  Everything else (schema block, STRICT rules, EXAMPLES,
+    #                  operator precedence warning) is IDENTICAL to your original.
     prompt = f"""You are a Neo4j Cypher query expert.
 Generate a READ-ONLY Cypher query to answer the user's question.
 
@@ -22,6 +193,9 @@ Graph Schema:
 - Relationship Types: {schema['relationships']}
 - Graph Model: (:Entity {{name}}) -[:RELATION]-> (:Entity {{name}})
 - Sample Entity Names: {schema['sample_entities']}
+
+INTENT GUIDANCE:
+{intent_hint}
 
 STRICT Rules:
 - Use ONLY MATCH, RETURN, WHERE, WITH, ORDER BY, LIMIT, OPTIONAL MATCH
@@ -38,57 +212,6 @@ OPERATOR PRECEDENCE RULE (CRITICAL):
 - ALWAYS wrap OR conditions in parentheses
 - BAD:  WHERE toLower(e.name) CONTAINS 'grid' OR toLower(e.name) CONTAINS 'cloud' AND type(r) IN [...]
 - GOOD: WHERE (toLower(e.name) CONTAINS 'grid' OR toLower(e.name) CONTAINS 'cloud') AND type(r) IN [...]
-
-QUESTION INTENT RULES — match the Cypher to EXACTLY what was asked:
-
-Rule 1 — "What is X?" or "Define X" or "Explain X":
-- Fetch: IS_DEFINED_AS, IS_A, ALSO_CALLED, IS, INVOLVES, USES, SUPPORTS, DELIVERS, PROVISIONS, HAS_GOAL, ENABLES, PROVIDES, MOVES_PROCESSES_TO, RESULTS_IN, RUNS, BUILDS, REDUCES, REQUIRES, RELIES_ON, ACTS_AS, EXTENDS_TO, ALLOWS
-- Fetch enough to give a complete definition — not just IS_A
-- Example: MATCH (e:Entity)-[r]->(related:Entity) WHERE toLower(e.name) CONTAINS 'x' AND type(r) IN ['IS_DEFINED_AS', 'IS_A', 'ALSO_CALLED', 'IS', 'INVOLVES', 'USES', 'SUPPORTS', 'DELIVERS', 'PROVISIONS', 'HAS_GOAL', 'ENABLES', 'PROVIDES', 'MOVES_PROCESSES_TO', 'RESULTS_IN', 'RUNS', 'BUILDS', 'REDUCES', 'REQUIRES', 'RELIES_ON', 'ACTS_AS', 'EXTENDS_TO', 'ALLOWS'] RETURN e.name, type(r) AS relation, related.name AS related_entity LIMIT 15
-
-Rule 2 — "What is the goal of X?" or "Why is X used?":
-- Fetch only: HAS_GOAL, AIMS_TO, RESULTS_IN, HAS_PURPOSE
-- Example: AND type(r) IN ['HAS_GOAL', 'AIMS_TO', 'RESULTS_IN', 'HAS_PURPOSE']
-
-Rule 3 — "What are the advantages/benefits of X?":
-- Fetch only: HAS_ADVANTAGE, HAS_BENEFIT, PROVIDES, ENABLES, SUPPORTS
-- Example: AND type(r) IN ['HAS_ADVANTAGE', 'HAS_BENEFIT', 'PROVIDES', 'ENABLES']
-
-Rule 4 — "How does X work?" or "How is X implemented?":
-- Fetch only: USES, CONSISTS_OF, INVOLVES, RELIES_ON, IS_BASED_ON, OPERATES_VIA
-- Example: AND type(r) IN ['USES', 'CONSISTS_OF', 'INVOLVES', 'RELIES_ON']
-
-Rule 5 — "What does X provide?" or "What services does X offer?":
-- Fetch only: PROVIDES, PROVIDES_ACCESS_TO, OFFERS, DELIVERS, SUPPORTS
-- Example: AND type(r) IN ['PROVIDES', 'PROVIDES_ACCESS_TO', 'OFFERS', 'DELIVERS']
-
-Rule 6 — "What are the features/characteristics of X?":
-- Fetch only: HAS_FEATURE, HAS_CHARACTERISTIC, IS_DEFINED_AS, IS_A, HAS_ADVANTAGE
-- Example: AND type(r) IN ['HAS_FEATURE', 'HAS_CHARACTERISTIC', 'IS_DEFINED_AS']
-
-Rule 7 — "What is the difference between X and Y?" or "Compare X and Y":
-- Fetch ALL relations for BOTH entities — comparison needs full picture
-- Use parentheses around OR: WHERE (... CONTAINS 'x' OR ... CONTAINS 'y')
-- No type filter — fetch everything for both
-
-Rule 8 — "What are the types of X?" or "What are X paradigms?" or "List X":
-- Fetch only: INCLUDES, IS_A, HAS_TYPE, IS_TYPE_OF
-- Example: AND type(r) IN ['INCLUDES', 'IS_A', 'HAS_TYPE', 'IS_TYPE_OF']
-
-Rule 9 — "Tell me about X" or "Who is X" (broad overview):
-- Fetch ALL relations — this is the only case where no type filter is used
-- LIMIT 25
-
-Rule 10 — "What does X use?" or "What does X need?":
-- Fetch only: USES, REQUIRES, NEEDS, DEPENDS_ON, RELIES_ON, EMPLOYS
-- Example: AND type(r) IN ['USES', 'REQUIRES', 'NEEDS', 'RELIES_ON']
-
-Rule 11 — Questions involving a year or date:
-- Do NOT filter by year in WHERE clause
-- Fetch PUBLISHED, DEVELOPED, DISCOVERED, CREATED relations
-
-Rule 12 — Questions asking how many or count:
-- Do NOT use COUNT() — return actual entity names instead
 
 EXAMPLES:
 
@@ -124,6 +247,7 @@ Return ONLY the Cypher query. No explanation. No markdown. No code fences.
 Question: {question}
 """
 
+    # ── UNCHANGED — retry loop ─────────────────────────────────────────────────
     for attempt in range(max_retries):
         try:
             response = client.models.generate_content(
@@ -152,5 +276,6 @@ Question: {question}
     if "EXISTS" in cypher:
         cypher = re.sub(r"AND\s+EXISTS\s*\{[^}]*\}", "", cypher)
         cypher = cypher.strip()
+    # ── END UNCHANGED ──────────────────────────────────────────────────────────
 
     return cypher

@@ -1,0 +1,20 @@
+{
+  "domain": "general",
+  "relations": [
+    "is_a",
+    "part_of",
+    "related_to",
+    "causes",
+    "created_by",
+    "located_in",
+    "belongs_to",
+    "used_for",
+    "depends_on",
+    "produces",
+    "defined_as",
+    "also_called",
+    "has_goal",
+    "has_advantage",
+    "consists_of"
+  ]
+}

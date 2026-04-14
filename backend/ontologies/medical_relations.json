@@ -1,0 +1,25 @@
+{
+  "domain": "medical",
+  "relations": [
+    "treats",
+    "diagnoses",
+    "causes",
+    "prevents",
+    "prescribed_for",
+    "contraindicated_with",
+    "symptom_of",
+    "tested_with",
+    "administered_to",
+    "associated_with",
+    "reduces_risk_of",
+    "increases_risk_of",
+    "performed_on",
+    "referred_to",
+    "monitors",
+    "indicates",
+    "detected_by",
+    "managed_with",
+    "results_in",
+    "classified_as"
+  ]
+}

@@ -11,9 +11,13 @@ interface ChatWindowProps {
   conversationTitle: string;
   showGraphPanel: boolean;
   onToggleGraph: () => void;
+  uploadProgress?: { docId: string; status: string } | null;
 }
 
-export default function ChatWindow({ messages, isLoading, conversationTitle, showGraphPanel, onToggleGraph }: ChatWindowProps) {
+export default function ChatWindow({
+  messages, isLoading, conversationTitle,
+  showGraphPanel, onToggleGraph, uploadProgress,
+}: ChatWindowProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -22,47 +26,59 @@ export default function ChatWindow({ messages, isLoading, conversationTitle, sho
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-surface-light)] px-6 py-5">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-[0.3em] text-[var(--color-text-muted)] mb-2">
-              Active chat
-            </p>
-            <h2 className="text-xl font-semibold text-[var(--color-text-primary)]">
-              {conversationTitle}
-            </h2>
-            <p className="text-sm text-[var(--color-text-secondary)] mt-1">
-              {messages.length} message{messages.length !== 1 ? "s" : ""} · Gemini + Neo4j
-            </p>
-          </div>
-
-          <button
-            onClick={onToggleGraph}
-            className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2 text-sm font-semibold transition ${showGraphPanel ? "border-[var(--color-accent-border)] bg-[var(--color-accent)]/10 text-[var(--color-accent)]" : "border-transparent bg-white/5 text-[var(--color-text-muted)] hover:border-[var(--color-border)] hover:text-[var(--color-accent)]"}`}
-          >
-            <span>{showGraphPanel ? "Hide Graph" : "Show Graph"}</span>
-          </button>
+      {/* Header — compact single row */}
+      <div className="panel-header">
+        <div className="flex items-center gap-2 min-w-0">
+          <p className="text-sm font-semibold text-[var(--color-text-primary)] truncate">
+            {conversationTitle}
+          </p>
+          <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">
+            {messages.length} msg{messages.length !== 1 ? "s" : ""}
+          </span>
         </div>
+        <button
+          onClick={onToggleGraph}
+          className={`btn-ghost py-1.5 px-2.5 text-xs shrink-0 ${showGraphPanel ? "text-[var(--color-accent)]" : ""}`}
+        >
+          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/>
+            <path d="M12 7v4M7.5 17.5L10.5 13M16.5 17.5L13.5 13"/>
+          </svg>
+          {showGraphPanel ? "Hide graph" : "Show graph"}
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5 min-w-0">
+      {/* Upload progress banner */}
+      {uploadProgress && (
+        <div className="shrink-0 px-4 py-2 bg-[rgba(99,102,241,0.08)] border-b border-[rgba(99,102,241,0.15)] flex items-center gap-2">
+          <div className="w-3 h-3 rounded-full border border-t-transparent border-[var(--color-accent)] animate-spin shrink-0"/>
+          <span className="text-xs text-[var(--color-text-secondary)]">
+            Building knowledge graph… this may take a minute.
+          </span>
+        </div>
+      )}
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 min-h-0">
         {messages.length === 0 && !isLoading ? (
-          <div className="flex h-full min-h-[360px] flex-col items-center justify-center rounded-[32px] border border-[var(--color-border)] bg-[var(--color-surface)] p-8 text-center shadow-inner">
-            <p className="text-sm font-semibold text-[var(--color-text-primary)] mb-3">Get started with your first question</p>
-            <p className="max-w-sm text-sm leading-6 text-[var(--color-text-secondary)]">
-              Upload a document or ask anything about your graph. The system will build a knowledge graph and answer with transparent, graph-powered reasoning.
+          <div className="flex h-full min-h-[300px] flex-col items-center justify-center text-center px-6">
+            <div className="w-12 h-12 rounded-2xl flex items-center justify-center bg-[rgba(99,102,241,0.1)] border border-[rgba(99,102,241,0.15)] mb-4">
+              <svg className="w-6 h-6 text-[var(--color-accent)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/>
+                <path d="M12 7v4M7.5 17.5L10.5 13M16.5 17.5L13.5 13"/>
+              </svg>
+            </div>
+            <p className="text-sm font-semibold text-[var(--color-text-primary)] mb-1">
+              Start by uploading a document
+            </p>
+            <p className="text-xs text-[var(--color-text-muted)] max-w-xs leading-5">
+              Upload a PDF, TXT, or DOCX. The system will extract entities and build a knowledge graph you can query in natural language.
             </p>
           </div>
         ) : (
-          messages.map((msg) => (
-            <div key={msg.id} className="w-full">
-              <MessageBubble message={msg} />
-            </div>
-          ))
+          messages.map(msg => <MessageBubble key={msg.id} message={msg} />)
         )}
-
         {isLoading && <TypingIndicator />}
-
         <div ref={bottomRef} />
       </div>
     </div>

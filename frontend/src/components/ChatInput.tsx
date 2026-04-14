@@ -1,113 +1,99 @@
 ﻿"use client";
- 
+
 import React, { useRef, useState } from "react";
- 
-interface ChatInputProps {
+
+interface Props {
   onSend: (message: string) => void;
   onFileUpload: (file: File) => void;
   isLoading: boolean;
   isUploading: boolean;
 }
- 
-export default function ChatInput({
-  onSend,
-  onFileUpload,
-  isLoading,
-  isUploading,
-}: ChatInputProps) {
-  const [input, setInput] = useState("");
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
- 
-  const handleSend = () => {
-    const trimmed = input.trim();
-    if (!trimmed || isLoading) return;
-    onSend(trimmed);
+
+export default function ChatInput({ onSend, onFileUpload, isLoading, isUploading }: Props) {
+  const [input, setInput]               = useState("");
+  const [uploadedName, setUploadedName] = useState<string | null>(null);
+  const fileRef                         = useRef<HTMLInputElement>(null);
+
+  const send = () => {
+    const t = input.trim();
+    if (!t || isLoading) return;
+    onSend(t);
     setInput("");
   };
- 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
+
+  const handleKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
   };
- 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      onFileUpload(file);
-      e.target.value = "";
-    }
+
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setUploadedName(f.name);
+    onFileUpload(f);
+    e.target.value = "";
   };
- 
-  const isActive = input.trim() && !isLoading;
- 
+
   return (
-    <div className="shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface-light)] px-6 py-5">
-      {selectedFile && (
-        <div className="mb-3 flex items-center gap-3 rounded-3xl border border-[rgba(52,211,153,0.2)] bg-[rgba(52,211,153,0.08)] px-4 py-3 text-sm text-[var(--color-text-secondary)]">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-2xl bg-[rgba(52,211,153,0.12)] text-[var(--color-success)]">✓</span>
-          <span className="truncate">{isUploading ? "Processing document…" : `Uploaded: ${selectedFile.name}`}</span>
+    <div className="shrink-0 border-t border-[var(--color-border)] px-4 py-3 bg-[var(--color-surface-light)]">
+      {/* Uploaded file chip */}
+      {uploadedName && (
+        <div className="mb-2 flex items-center gap-2 rounded-xl border border-[rgba(52,211,153,0.2)] bg-[rgba(52,211,153,0.07)] px-3 py-1.5">
+          <span className="text-xs text-[#6ee7b7] truncate flex-1">
+            {isUploading ? "Processing…" : `Uploaded: ${uploadedName}`}
+          </span>
           {!isUploading && (
             <button
-              onClick={() => setSelectedFile(null)}
-              className="rounded-xl p-2 text-[var(--color-text-muted)] transition hover:text-[var(--color-error)]"
-            >
-              ✕
-            </button>
+              onClick={() => setUploadedName(null)}
+              className="text-[var(--color-text-muted)] hover:text-[var(--color-error)] text-xs"
+            >✕</button>
           )}
         </div>
       )}
 
-      <div className="rounded-[32px] bg-[var(--color-bg-glass)] border border-[var(--color-border)] p-3 shadow-inner backdrop-blur-xl">
-        <div className="flex items-center gap-3">
-          <button
-            id="file-upload-btn"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            className="inline-flex h-12 w-12 items-center justify-center rounded-3xl border border-[var(--color-border)] text-[var(--color-text-muted)] transition hover:border-[var(--color-accent-border)] hover:text-[var(--color-accent)] disabled:opacity-40 disabled:cursor-not-allowed"
-            aria-label="Upload document"
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
-            </svg>
-          </button>
-          <input
-            id="hidden-file-input"
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.txt"
-            onChange={handleFileChange}
-            className="hidden"
-          />
+      {/* Input row */}
+      <div className="flex items-center gap-2 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-glass)] px-3 py-2">
+        {/* Upload button */}
+        <button
+          onClick={() => fileRef.current?.click()}
+          disabled={isUploading}
+          className="btn-ghost p-2 shrink-0"
+          aria-label="Upload document"
+          title="Upload PDF, TXT, or DOCX"
+        >
+          {isUploading
+            ? <div className="w-4 h-4 rounded-full border border-t-transparent border-[var(--color-accent)] animate-spin"/>
+            : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/>
+              </svg>
+          }
+        </button>
+        <input ref={fileRef} type="file" accept=".pdf,.txt,.docx,.doc" onChange={handleFile} className="hidden"/>
 
-          <input
-            id="chat-input"
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={isLoading ? "Waiting for response…" : "Ask about your graph or upload a document"}
-            disabled={isLoading}
-            className="input-field bg-transparent text-base text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] outline-none min-h-[54px]"
-          />
+        {/* Text input */}
+        <input
+          type="text" value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={handleKey}
+          placeholder={isLoading ? "Waiting…" : "Ask a question or upload a document"}
+          disabled={isLoading}
+          className="input-field text-sm py-1.5 flex-1"
+        />
 
-          <button
-            id="send-btn"
-            onClick={handleSend}
-            disabled={!input.trim() || isLoading}
-            className="btn-primary inline-flex h-12 items-center justify-center rounded-3xl px-5 text-sm font-semibold disabled:opacity-30 disabled:cursor-not-allowed"
-            aria-label="Send message"
-          >
-            Send
-          </button>
-        </div>
+        {/* Send button */}
+        <button
+          onClick={send}
+          disabled={!input.trim() || isLoading}
+          className="btn-primary px-4 py-2 shrink-0"
+          aria-label="Send"
+        >
+          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </button>
       </div>
 
-      <p className="mt-3 text-center text-[11px] text-[var(--color-text-muted)]">
-        Answers are generated from your knowledge graph. Upload documents to grow the graph.
+      <p className="mt-2 text-center text-[10px] text-[var(--color-text-muted)]">
+        Answers generated from your knowledge graph · data is private to your account
       </p>
     </div>
   );

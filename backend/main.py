@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import os
@@ -13,21 +13,17 @@ from auth.dependencies import get_current_user
 from auth.firebase_admin import is_firebase_configured
 from auth.safe_query import execute_safe_query
 from auth.chat_history import save_chat_message, load_chat_sessions
-
-# ── Constants ────────────────────────────────────────
+from utils.domain_classifier import detect_domain
+from utils.trust_scorer import TrustScoreStore
 
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx", ".doc"}
-MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
-
-# ── App ──────────────────────────────────────────────
+MAX_FILE_SIZE = 5 * 1024 * 1024
 
 app = FastAPI(
     title="Knowledge Graph QA System",
     description="Upload documents, build knowledge graphs, and ask questions.",
     version="2.0.0",
 )
-
-# ── CORS ─────────────────────────────────────────────
 
 app.add_middleware(
     CORSMiddleware,
@@ -37,8 +33,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+trust_store = TrustScoreStore()
 
-# ── Models ───────────────────────────────────────────
+# <<< NEW >>> In-memory job status store — tracks async upload progress
+# Key: document_id  Value: dict with status, counts, error
+_upload_jobs: dict[str, dict] = {}
+
+
+# ── Models ───────────────────────────────────────────────────────────────────
 
 class ChatRequest(BaseModel):
     question: str
@@ -57,77 +59,135 @@ class ChatResponse(BaseModel):
 
 class UploadResponse(BaseModel):
     status: str
-    chunks_processed: int
-    triples_created: int
     document_id: str
+    message: str                    # <<< NEW >>> tells user graph is building
 
 
-# ── Events ───────────────────────────────────────────
+# ── Background worker ─────────────────────────────────────────────────────────
+
+def _build_graph_background(
+    text:        str,
+    user_id:     str,
+    document_id: str,
+    domain:      str,
+    filename:    str,
+) -> None:
+    """
+    Runs in a background thread via FastAPI BackgroundTasks.
+    Updates _upload_jobs[document_id] so /upload-status can report progress.
+    """
+    _upload_jobs[document_id] = {"status": "processing", "chunks": 0, "triples": 0}
+    try:
+        stats = build_graph(
+            text,
+            user_id=user_id,
+            document_id=document_id,
+            domain=domain,
+        )
+        # Feed trust store
+        for t in stats.get("triples", []):
+            trust_store.add(
+                subject    = t["entity1"],
+                predicate  = t["relation"],
+                object     = t["entity2"],
+                confidence = t.get("confidence", 0.75),
+                source     = filename,
+                domain     = domain,
+            )
+        _upload_jobs[document_id] = {
+            "status":  "done",
+            "chunks":  stats["chunks_processed"],
+            "triples": stats["triples_created"],
+            "domain":  domain,
+        }
+    except Exception as e:
+        _upload_jobs[document_id] = {"status": "error", "error": str(e)}
+
+
+# ── Events ────────────────────────────────────────────────────────────────────
 
 @app.on_event("shutdown")
 def shutdown():
     close_driver()
 
 
-# ── Routes ───────────────────────────────────────────
+# ── Routes ────────────────────────────────────────────────────────────────────
 
 @app.get("/health")
 def health():
-    return {
-        "status": "ok",
-        "auth_configured": is_firebase_configured(),
-    }
+    return {"status": "ok", "auth_configured": is_firebase_configured()}
 
 
 @app.post("/upload", response_model=UploadResponse)
 async def upload(
+    background_tasks: BackgroundTasks,              # <<< NEW >>>
     file: UploadFile = File(...),
     user: dict = Depends(get_current_user),
 ):
-    """Upload a document (PDF or TXT) to build the knowledge graph."""
+    """
+    Upload a document. Returns immediately with document_id.
+    Graph builds in the background — poll /upload-status/{document_id}.
+
+    CHANGED: was synchronous (blocked until graph built).
+    Now returns in <1 second; extraction runs async.
+    """
     try:
-        user_id = user["user_id"]
+        user_id     = user["user_id"]
         document_id = str(uuid.uuid4())
 
-        # ── File type validation ──────────────────
         ext = os.path.splitext(file.filename or "")[1].lower()
         if ext not in ALLOWED_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid file type '{ext}'. Only .pdf, .txt, .docx and .doc files are allowed.",
+                detail=f"Invalid file type '{ext}'. Allowed: .pdf .txt .docx .doc",
             )
 
-        # ── File size validation ──────────────────
         contents = await file.read()
         if len(contents) > MAX_FILE_SIZE:
             raise HTTPException(
                 status_code=400,
-                detail=f"File too large ({len(contents)} bytes). Maximum allowed size is 5 MB.",
+                detail=f"File too large. Max 5 MB.",
             )
-        # Reset file pointer so load_document can read it
         await file.seek(0)
 
         text = load_document(file)
-
         if not text:
-            raise HTTPException(
-                status_code=400,
-                detail="Could not extract text from the uploaded file.",
-            )
+            raise HTTPException(status_code=400, detail="Could not extract text.")
 
-        stats = build_graph(text, user_id=user_id, document_id=document_id)
+        domain = detect_domain(text)
+
+        # <<< NEW >>> Queue graph building — do NOT await it
+        background_tasks.add_task(
+            _build_graph_background,
+            text, user_id, document_id, domain, file.filename or document_id,
+        )
 
         return UploadResponse(
-            status="graph_created",
-            chunks_processed=stats["chunks_processed"],
-            triples_created=stats["triples_created"],
-            document_id=document_id,
+            status      = "processing",
+            document_id = document_id,
+            message     = "Document received. Graph is building — poll /upload-status/{document_id}",
         )
 
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# <<< NEW >>> Poll endpoint — lets frontend know when graph is ready
+@app.get("/upload-status/{document_id}")
+async def upload_status(
+    document_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """
+    Returns the current build status for a document_id.
+    Status values: 'processing' | 'done' | 'error'
+    """
+    job = _upload_jobs.get(document_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Document ID not found.")
+    return {"document_id": document_id, **job}
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -138,15 +198,20 @@ async def chat(
     """Ask a question against the knowledge graph."""
     try:
         user_id = user["user_id"]
+        domain  = detect_domain(request.question)
+
         result = execute_question(
             request.question,
             user_id=user_id,
             document_id=request.document_id,
+            domain=domain,
         )
-        cypher = result.get("cypher", "")
-        data = result.get("results", [])
+
+        cypher         = result.get("cypher", "")
+        data           = result.get("results", [])
         fallback_chunks = result.get("fallback_chunks", [])
-        used_fallback = result.get("used_fallback", False)
+        used_fallback  = result.get("used_fallback", False)
+
         answer = generate_answer(
             request.question,
             data,
@@ -156,29 +221,102 @@ async def chat(
 
         source = "vector" if used_fallback else "graph"
 
-        # Save to chat history (best-effort, non-blocking)
         if request.session_id:
             save_chat_message(user_id, request.session_id, "user", request.question)
             save_chat_message(user_id, request.session_id, "assistant", answer)
 
         return ChatResponse(
-            answer=answer,
-            cypher=cypher,
-            graph_data=data,
-            result_count=len(data),
-            used_fallback=used_fallback,
-            source=source,
+            answer       = answer,
+            cypher       = cypher,
+            graph_data   = data,
+            result_count = len(data),
+            used_fallback = used_fallback,
+            source       = source,
         )
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ── Chat History ─────────────────────────────────────
+# <<< NEW >>> Cross-document reasoning — concepts shared across docs
+@app.get("/cross-document")
+async def cross_document(user: dict = Depends(get_current_user)):
+    """
+    Returns concepts that appear in more than one uploaded document
+    for the current user. This is the core multi-document insight —
+    no plain RAG system can do this.
+    """
+    try:
+        user_id = user["user_id"]
+        with get_session() as session:
+            result = session.run(
+                """
+                MATCH (e:Entity)
+                WHERE e.user_id = $user_id
+                WITH e.name AS concept, collect(DISTINCT e.document_id) AS docs
+                WHERE size(docs) > 1
+                RETURN concept, docs, size(docs) AS doc_count
+                ORDER BY doc_count DESC
+                LIMIT 50
+                """,
+                user_id=user_id,
+            )
+            shared = [
+                {"concept": r["concept"], "documents": r["docs"], "doc_count": r["doc_count"]}
+                for r in result
+            ]
+        return {"shared_concepts": shared, "total": len(shared)}
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# <<< NEW >>> Contradiction detection — same entity pair, conflicting relations
+@app.get("/contradictions")
+async def contradictions(user: dict = Depends(get_current_user)):
+    """
+    Finds entity pairs connected by different relation types across documents.
+    Example: Doc A says "X CAUSES Y", Doc B says "X PREVENTS Y".
+    Surfaces genuine conflicts for the user to review.
+    """
+    try:
+        user_id = user["user_id"]
+        with get_session() as session:
+            result = session.run(
+                """
+                MATCH (a:Entity)-[r1]->(b:Entity)
+                WHERE a.user_id = $user_id
+                WITH a, b, collect(DISTINCT type(r1)) AS relations,
+                     collect(DISTINCT r1.document_id) AS docs
+                WHERE size(relations) > 1
+                RETURN a.name AS entity_a,
+                       b.name AS entity_b,
+                       relations,
+                       docs
+                ORDER BY size(relations) DESC
+                LIMIT 30
+                """,
+                user_id=user_id,
+            )
+            conflicts = [
+                {
+                    "entity_a":  r["entity_a"],
+                    "entity_b":  r["entity_b"],
+                    "relations": r["relations"],
+                    "documents": r["docs"],
+                }
+                for r in result
+            ]
+        return {"contradictions": conflicts, "total": len(conflicts)}
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ── UNCHANGED endpoints ───────────────────────────────────────────────────────
 
 @app.get("/chat-history")
 async def get_chat_history(user: dict = Depends(get_current_user)):
-    """Load all chat sessions for the current user."""
     try:
         sessions = load_chat_sessions(user["user_id"])
         return {"sessions": sessions}
@@ -186,80 +324,39 @@ async def get_chat_history(user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ── User Documents ───────────────────────────────────
-
 @app.get("/documents")
 async def get_documents(user: dict = Depends(get_current_user)):
-    """List all documents uploaded by the current user."""
     try:
         user_id = user["user_id"]
         with get_session() as session:
             result = session.run(
                 "MATCH (e:Entity) WHERE e.user_id = $user_id "
-                "RETURN DISTINCT e.document_id AS document_id "
-                "LIMIT 100",
+                "RETURN DISTINCT e.document_id AS document_id LIMIT 100",
                 user_id=user_id,
             )
-            docs = [record["document_id"] for record in result if record["document_id"]]
+            docs = [r["document_id"] for r in result if r["document_id"]]
         return {"documents": docs}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# ── Graph Preview (read-only, user-scoped) ───────────
-
 @app.get("/graph-preview")
 def graph_preview(user: dict = Depends(get_current_user)):
-    """
-    Return a small subgraph preview (max 30 nodes) for visualization.
-    Filtered by user_id for data isolation.
-    """
     try:
         user_id = user["user_id"]
         with get_session() as session:
             result = session.run(
-                "MATCH (n)-[r]->(m) "
-                "WHERE n.user_id = $user_id "
-                "RETURN n, r, m LIMIT 30",
+                "MATCH (n)-[r]->(m) WHERE n.user_id = $user_id RETURN n, r, m LIMIT 30",
                 user_id=user_id,
             )
-
             nodes_map: dict[str, dict] = {}
             edges: list[dict] = []
-
             for record in result:
-                n = record["n"]
-                m = record["m"]
-                r = record["r"]
-
-                n_id = str(n.element_id)
-                m_id = str(m.element_id)
-
-                # Determine the best label for a node
-                n_label = (
-                    n.get("name")
-                    or n.get("title")
-                    or (list(n.labels)[0] if n.labels else "Node")
-                )
-                m_label = (
-                    m.get("name")
-                    or m.get("title")
-                    or (list(m.labels)[0] if m.labels else "Node")
-                )
-
-                nodes_map[n_id] = {"id": n_id, "label": str(n_label)}
-                nodes_map[m_id] = {"id": m_id, "label": str(m_label)}
-
-                edges.append({
-                    "source": n_id,
-                    "target": m_id,
-                    "label": r.type,
-                })
-
-            return {
-                "nodes": list(nodes_map.values()),
-                "edges": edges,
-            }
-
+                n, m, r = record["n"], record["m"], record["r"]
+                n_id, m_id = str(n.element_id), str(m.element_id)
+                nodes_map[n_id] = {"id": n_id, "label": str(n.get("name") or n.get("title") or "Node")}
+                nodes_map[m_id] = {"id": m_id, "label": str(m.get("name") or m.get("title") or "Node")}
+                edges.append({"source": n_id, "target": m_id, "label": r.type})
+            return {"nodes": list(nodes_map.values()), "edges": edges}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

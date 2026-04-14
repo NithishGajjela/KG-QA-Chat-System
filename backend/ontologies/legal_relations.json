@@ -1,0 +1,25 @@
+{
+  "domain": "legal",
+  "relations": [
+    "filed_against",
+    "governed_by",
+    "party_to",
+    "liable_for",
+    "claims_damages_from",
+    "defined_in",
+    "subject_to",
+    "bound_by",
+    "appealed_by",
+    "enforced_against",
+    "represents",
+    "signed_by",
+    "terminated_by",
+    "prohibits",
+    "authorizes",
+    "indemnifies",
+    "violates",
+    "complies_with",
+    "regulated_by",
+    "granted_to"
+  ]
+}
