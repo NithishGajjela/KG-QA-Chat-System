@@ -17,7 +17,7 @@ from utils.domain_classifier import detect_domain
 from utils.trust_scorer import TrustScoreStore
 
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx", ".doc"}
-MAX_FILE_SIZE = 5 * 1024 * 1024
+MAX_FILE_SIZE = 20 * 1024 * 1024
 
 app = FastAPI(
     title="Knowledge Graph QA System",

@@ -43,8 +43,8 @@ class TrustScoreStore:
 
     Duplicate triples (same subject/predicate/object) are merged:
     frequency is incremented, confidence is averaged, and new source
-    IDs are appended. This means a triple seen in 3 documents with
-    consistent confidence will naturally outscore a one-off extraction.
+    IDs are appended. This means a triple seen in multiple documents
+    with consistent confidence will naturally outscore a one-off extraction.
     """
 
     def __init__(self) -> None:
@@ -116,6 +116,35 @@ class TrustScoreStore:
         """Reset store — useful between test runs or user sessions."""
         self._store.clear()
 
+    # ── NEW: answer-level confidence ──────────────────────────────────────────
+
+    def get_answer_confidence(self, triples: list[dict]) -> str:
+        """
+        Converts raw triple confidence scores into a user-facing label.
+
+        Called by answer_generator.py to set the confidence badge.
+
+        Returns: "high" | "medium" | "low"
+        """
+        if not triples:
+            return "low"
+
+        scores = [t.get("confidence", 0.75) for t in triples]
+        avg    = sum(scores) / len(scores)
+        count  = len(scores)
+
+        # High: many triples found with good average confidence
+        if avg >= 0.85 and count >= 3:
+            return "high"
+
+        # Medium: reasonable confidence or fewer triples
+        if avg >= 0.70 or count >= 2:
+            return "medium"
+
+        return "low"
+
+
+# ── test/demo ────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     store = TrustScoreStore()
@@ -133,3 +162,13 @@ if __name__ == "__main__":
     print("\n── trusted only (≥ 0.40) ───────────────────")
     for ts in store.filter_trusted(0.40):
         print(f"  {ts.subject} -[{ts.predicate}]-> {ts.object}  score={ts.score}")
+
+    # Demo for answer confidence
+    sample_triples = [
+        {"confidence": 0.9},
+        {"confidence": 0.85},
+        {"confidence": 0.8},
+    ]
+
+    print("\n── answer confidence ───────────────────────")
+    print(store.get_answer_confidence(sample_triples))

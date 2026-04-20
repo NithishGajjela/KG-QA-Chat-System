@@ -1,124 +1,109 @@
 import re
 from typing import Optional, List
-from utils.ontology_loader import load_ontology   # if you add direct calls later
+from utils.ontology_loader import load_ontology
 
-# entities that should be ignored when building the graph
-# ── UNCHANGED ─────────────────────────────────────────────────────────────────
-STOP_ENTITIES = {
-    "paper",
-    "research",
-    "study",
-    "author",
-    "work",
-    "article",
-    "document",
-    "text",
-    "section",
-    "chapter",
-    "figure",
-    "table",
-    "data",
-    "result",
-    "method",
-    "approach",
-    "system",
-    "model",
-    "analysis",
-    "review",
-    "report",
+
+# <<< UPDATED >>> ──────────────────────────────────────────────────────────────
+# Domain-aware stop entities
+
+BASE_STOP_ENTITIES = {
+    "paper", "research", "study", "author", "work",
+    "article", "document", "text", "section", "chapter",
+    "figure", "table", "result", "method", "approach",
+    "review", "report",
 }
-# ── END UNCHANGED ──────────────────────────────────────────────────────────────
+
+DOMAIN_SAFE_ENTITIES = {
+    "medical": {"system", "model", "analysis", "data"},
+    "legal":   {"system", "data", "analysis"},
+    "general": set(),
+}
+
+def get_stop_entities(domain: str = "general") -> set:
+    """
+    Returns the effective stop entity set for a given domain.
+    """
+    safe = DOMAIN_SAFE_ENTITIES.get(domain, set())
+    return BASE_STOP_ENTITIES - safe
+# <<< END UPDATED >>> ──────────────────────────────────────────────────────────
 
 
-# <<< NEW >>> ───────────────────────────────────────────────────────────────────
-# Domain-specific synonym maps.
-# Key   = the raw variant the LLM tends to produce.
-# Value = the canonical term to store in the graph.
-#
-# Add entries here as you discover inconsistencies in extracted triples.
-# "general" entries apply regardless of domain.
+# <<< EXISTING >>> ─────────────────────────────────────────────────────────────
 SYNONYM_MAP: dict[str, dict[str, str]] = {
     "general": {
-        "ml":                        "machine learning",
-        "ai":                        "artificial intelligence",
-        "nn":                        "neural network",
-        "dl":                        "deep learning",
-        "nlp":                       "natural language processing",
-        "cv":                        "computer vision",
-        "db":                        "database",
-        "os":                        "operating system",
-        "api":                       "application programming interface",
-        "ui":                        "user interface",
-        "ux":                        "user experience",
-        "gpu":                       "graphics processing unit",
-        "cpu":                       "central processing unit",
+        "ml": "machine learning",
+        "ai": "artificial intelligence",
+        "nn": "neural network",
+        "dl": "deep learning",
+        "nlp": "natural language processing",
+        "cv": "computer vision",
+        "db": "database",
+        "os": "operating system",
+        "api": "application programming interface",
+        "ui": "user interface",
+        "ux": "user experience",
+        "gpu": "graphics processing unit",
+        "cpu": "central processing unit",
     },
     "medical": {
-        "heart attack":              "myocardial infarction",
-        "high blood pressure":       "hypertension",
-        "low blood pressure":        "hypotension",
-        "sugar disease":             "diabetes",
-        "diabetes mellitus":         "diabetes",
-        "cancer":                    "malignant neoplasm",
-        "painkiller":                "analgesic",
-        "blood thinner":             "anticoagulant",
-        "fits":                      "seizure",
-        "stroke":                    "cerebrovascular accident",
-        "htn":                       "hypertension",
-        "dm":                        "diabetes",
-        "mi":                        "myocardial infarction",
-        "cva":                       "cerebrovascular accident",
-        "bp":                        "blood pressure",
-        "hr":                        "heart rate",
+        "heart attack": "myocardial infarction",
+        "high blood pressure": "hypertension",
+        "low blood pressure": "hypotension",
+        "sugar disease": "diabetes",
+        "diabetes mellitus": "diabetes",
+        "cancer": "malignant neoplasm",
+        "painkiller": "analgesic",
+        "blood thinner": "anticoagulant",
+        "fits": "seizure",
+        "stroke": "cerebrovascular accident",
+        "htn": "hypertension",
+        "dm": "diabetes",
+        "mi": "myocardial infarction",
+        "cva": "cerebrovascular accident",
+        "bp": "blood pressure",
+        "hr": "heart rate",
     },
     "legal": {
-        "lawsuit":                   "legal action",
-        "deal":                      "contract",
-        "breaking the law":          "statutory violation",
-        "lawyer":                    "attorney",
-        "lawyer's":                  "attorney",
-        "sue":                       "file legal action",
-        "fired":                     "wrongful termination",
-        "ip":                        "intellectual property",
-        "nda":                       "non-disclosure agreement",
-        "tos":                       "terms of service",
-        "sla":                       "service level agreement",
+        "lawsuit": "legal action",
+        "deal": "contract",
+        "breaking the law": "statutory violation",
+        "lawyer": "attorney",
+        "lawyer's": "attorney",
+        "sue": "file legal action",
+        "fired": "wrongful termination",
+        "ip": "intellectual property",
+        "nda": "non-disclosure agreement",
+        "tos": "terms of service",
+        "sla": "service level agreement",
     },
 }
+
+
+# <<< NEW >>> runtime synonym registration
+def register_synonyms(domain: str, synonyms: dict[str, str]) -> None:
+    """
+    Allows runtime synonym registration for a specific domain.
+    """
+    if domain not in SYNONYM_MAP:
+        SYNONYM_MAP[domain] = {}
+    SYNONYM_MAP[domain].update(synonyms)
+# <<< END NEW >>>
 
 
 def resolve_synonym(name: str, domain: str = "general") -> str:
-    """
-    Resolves a normalized entity name against the synonym map.
-    Checks domain-specific entries first, then falls back to general.
-    Returns the canonical form, or the original name if no match found.
-    """
-    domain_map   = SYNONYM_MAP.get(domain, {})
-    general_map  = SYNONYM_MAP.get("general", {})
+    domain_map = SYNONYM_MAP.get(domain, {})
+    general_map = SYNONYM_MAP.get("general", {})
 
-    # domain-specific takes priority over general
     if name in domain_map:
         return domain_map[name]
     if name in general_map:
         return general_map[name]
 
     return name
-# <<< END NEW >>> ───────────────────────────────────────────────────────────────
+# <<< END EXISTING >>> ─────────────────────────────────────────────────────────
 
 
-# ── UNCHANGED ─────────────────────────────────────────────────────────────────
 def normalize_relation(relation: str) -> str:
-    """Convert a relation string into a canonical uppercase form.
-
-    - Lowercase the input
-    - Replace spaces and hyphens with underscores
-    - Strip out any character that is not alphanumeric or underscore
-    - Return the resulting string in UPPERCASE
-
-    Example:
-        "born in" -> "BORN_IN"
-        "was developed by" -> "WAS_DEVELOPED_BY"
-    """
     if not relation:
         return ""
 
@@ -149,58 +134,40 @@ class CanonicalMapper:
 
     def _normalize(self, name: str) -> str:
         return name.lower().strip()
-# ── END UNCHANGED ──────────────────────────────────────────────────────────────
 
 
-# <<< MODIFIED >>> — added `domain` parameter; all existing steps unchanged
+# <<< UPDATED >>> normalize_entity uses domain-aware stop entities
 def normalize_entity(name: str, domain: str = "general") -> Optional[str]:
-    """
-    Normalize entity names and filter out noise.
-
-    Existing behaviour (unchanged):
-    - Lowercase, strip whitespace, collapse spaces
-    - Strip leading/trailing punctuation
-    - Return None if cleaned name is in STOP_ENTITIES
-    - Apply CanonicalMapper if set via set_canonical_mapper()
-
-    NEW additions:
-    - Filter purely numeric tokens  (e.g. "1", "2023", "3.5")
-    - Filter single-character tokens after cleaning
-    - Resolve synonyms via SYNONYM_MAP (domain-specific then general)
-    """
     if name is None:
         return None
 
-    # ── UNCHANGED cleaning steps ───────────────────────────────────────────────
     name = name.lower().strip()
     name = re.sub(r"\s+", " ", name)
     name = name.strip(".,;:!?\"'()-")
 
-    if not name or name in STOP_ENTITIES:
+    # <<< CHANGED LINE >>>
+    if not name or name in get_stop_entities(domain):
         return None
-    # ── END UNCHANGED ──────────────────────────────────────────────────────────
 
-    # <<< NEW >>> filter 1 — purely numeric tokens add no graph value
+    # filter numeric
     if re.fullmatch(r"[\d\s\.\,\%]+", name):
         return None
 
-    # <<< NEW >>> filter 2 — single character left after cleaning is noise
+    # filter very short tokens
     if len(name) < 2:
         return None
 
-    # <<< NEW >>> synonym resolution — runs before CanonicalMapper so the
-    #             mapper sees the canonical form, not the raw variant
+    # synonym resolution
     name = resolve_synonym(name, domain)
 
-    # ── UNCHANGED — optional global mapper resolution ──────────────────────────
+    # canonical mapper
     if hasattr(normalize_entity, "_mapper"):
         name = normalize_entity._mapper.resolve(name)
-    # ── END UNCHANGED ──────────────────────────────────────────────────────────
 
     return name
+# <<< END UPDATED >>>
 
 
-# ── UNCHANGED ─────────────────────────────────────────────────────────────────
 def set_canonical_mapper(mapper: CanonicalMapper) -> None:
     normalize_entity._mapper = mapper
 
@@ -210,8 +177,10 @@ __all__ = [
     "normalize_relation",
     "CanonicalMapper",
     "set_canonical_mapper",
-    "STOP_ENTITIES",
-    "SYNONYM_MAP",        # <<< NEW >>> exported so callers can extend it at runtime
-    "resolve_synonym",    # <<< NEW >>> exported for direct use in tests / other modules
+    "BASE_STOP_ENTITIES",
+    "DOMAIN_SAFE_ENTITIES",
+    "get_stop_entities",
+    "SYNONYM_MAP",
+    "resolve_synonym",
+    "register_synonyms",
 ]
-# ── END UNCHANGED ──────────────────────────────────────────────────────────────

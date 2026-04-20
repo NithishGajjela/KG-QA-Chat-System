@@ -1,115 +1,208 @@
 import re
+import io
 import pdfplumber
 from fastapi import UploadFile
 from config import CHUNK_SIZE
 
 
+# -----------------------------
+# TEXT CLEANING
+# -----------------------------
 def clean_extracted_text(text: str) -> str:
     """
-    Clean raw extracted text from PDFs/DOCX before chunking.
-    - Replaces bullet symbols (~ • ➢ ◦ ▪) with clean dashes
-    - Preserves section headings and numbered lists
-    - Removes excessive whitespace
+    Clean raw extracted text from PDFs/DOCX/TXT before chunking.
+
+    Features:
+    - Converts bullet symbols to standard "-"
+    - Preserves headings and numbered lists
+    - Removes page numbers
+    - Normalizes whitespace
     """
-    # Replace common bullet symbols with a dash so LLM treats them as list items
+
+    # Replace bullet symbols with "-"
     text = re.sub(r"^\s*[~•➢◦▪▸►●]\s*", "- ", text, flags=re.MULTILINE)
 
-    # Normalize multiple blank lines to single blank line
+    # Remove excessive blank lines
     text = re.sub(r"\n{3,}", "\n\n", text)
 
-    # Remove stray page numbers (single number on its own line)
+    # Remove standalone page numbers
     text = re.sub(r"^\s*\d{1,3}\s*$", "", text, flags=re.MULTILINE)
 
-    # Normalize whitespace within lines (but keep newlines)
+    # Normalize spacing inside lines
     lines = []
     for line in text.split("\n"):
         lines.append(" ".join(line.split()))
-    text = "\n".join(lines)
 
-    return text.strip()
+    return "\n".join(lines).strip()
 
 
-def load_document(file: UploadFile) -> str:
+# -----------------------------
+# PDF LOADER (STREAM SAFE)
+# -----------------------------
+def load_pdf(file: UploadFile) -> str:
     """
-    Extract text content from an uploaded file.
-    Supports PDF, DOCX, and plain text files.
-    Images in DOCX are automatically skipped.
+    Extract text from PDF.
+
+    Note:
+    - pdfplumber loads page-by-page → already memory efficient
+    - Safe for large files (10–50MB typical)
     """
-    filename = file.filename.lower() if file.filename else ""
+    text = ""
 
-    # PDF files
-    if filename.endswith(".pdf"):
-        text = ""
-        with pdfplumber.open(file.file) as pdf:
-            for page in pdf.pages:
-                page_text = page.extract_text()
-                if page_text:
-                    text += page_text + "\n"
-        return clean_extracted_text(text)
+    with pdfplumber.open(file.file) as pdf:
+        for page in pdf.pages:
+            page_text = page.extract_text()
+            if page_text:
+                text += page_text + "\n"
 
-    # DOCX files
-    if filename.endswith(".docx") or filename.endswith(".doc"):
-        try:
-            from docx import Document
-            import io
-            raw = file.file.read()
-            doc = Document(io.BytesIO(raw))
-            text = ""
-            for para in doc.paragraphs:
-                if para.text.strip():
-                    text += para.text.strip() + "\n"
-            # Also extract text from tables if any
-            for table in doc.tables:
-                for row in table.rows:
-                    for cell in row.cells:
-                        if cell.text.strip():
-                            text += cell.text.strip() + "\n"
-            return clean_extracted_text(text)
-        except ImportError:
-            raise ValueError(
-                "python-docx is not installed. "
-                "Run: pip install python-docx"
-            )
-        except Exception as e:
-            raise ValueError(f"Failed to read DOCX file: {str(e)}")
-
-    # Plain text files (.txt, .md, etc.)
-    raw = file.file.read()
-    try:
-        text = raw.decode("utf-8").strip()
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1").strip()
     return clean_extracted_text(text)
 
 
+# -----------------------------
+# DOCX LOADER
+# -----------------------------
+def load_docx(file: UploadFile) -> str:
+    """
+    Extract text from DOCX files.
+
+    - Skips images automatically
+    - Includes tables
+    """
+    try:
+        from docx import Document
+
+        raw = file.file.read()
+        doc = Document(io.BytesIO(raw))
+
+        text = ""
+
+        # Paragraphs
+        for para in doc.paragraphs:
+            if para.text.strip():
+                text += para.text.strip() + "\n"
+
+        # Tables
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    if cell.text.strip():
+                        text += cell.text.strip() + "\n"
+
+        return clean_extracted_text(text)
+
+    except ImportError:
+        raise ValueError("python-docx not installed. Run: pip install python-docx")
+    except Exception as e:
+        raise ValueError(f"Failed to read DOCX file: {str(e)}")
+
+
+# -----------------------------
+# TXT STREAMING LOADER (KEY FEATURE)
+# -----------------------------
+def load_txt_streaming(file: UploadFile, chunk_bytes: int = 500_000):
+    """
+    Stream large text files instead of loading entirely into memory.
+
+    Why this matters:
+    - Prevents memory crash for 20MB+ files
+    - Enables real-time ingestion pipelines
+    - Works well with chunk_text()
+
+    Yields:
+        Cleaned text chunks
+    """
+    while True:
+        chunk = file.file.read(chunk_bytes)
+
+        if not chunk:
+            break
+
+        try:
+            text = chunk.decode("utf-8")
+        except UnicodeDecodeError:
+            text = chunk.decode("latin-1")
+
+        yield clean_extracted_text(text)
+
+
+# -----------------------------
+# MAIN DOCUMENT LOADER
+# -----------------------------
+def load_document(file: UploadFile):
+    """
+    Entry point for document ingestion.
+
+    Supports:
+    - PDF
+    - DOCX / DOC
+    - TXT / MD (streamed)
+
+    Returns:
+    - Full text (PDF/DOCX)
+    - Generator (TXT streaming)
+    """
+    filename = file.filename.lower() if file.filename else ""
+
+    # PDF
+    if filename.endswith(".pdf"):
+        return load_pdf(file)
+
+    # DOCX
+    if filename.endswith(".docx") or filename.endswith(".doc"):
+        return load_docx(file)
+
+    # TEXT FILES (STREAMING MODE)
+    return load_txt_streaming(file)
+
+
+# -----------------------------
+# TEXT CHUNKING
+# -----------------------------
 def chunk_text(text: str, chunk_size: int = None, overlap: int = 100) -> list[str]:
     """
     Split text into overlapping chunks for LLM processing.
-    Uses CHUNK_SIZE from config by default.
-    Chunks are split at sentence boundaries where possible
-    to avoid cutting facts in half.
+
+    Features:
+    - Uses sentence-aware splitting
+    - Prevents breaking meaning mid-sentence
+    - Adds overlap for context continuity
+
+    Args:
+        text: input text
+        chunk_size: max characters per chunk
+        overlap: overlapping characters between chunks
+
+    Returns:
+        List of text chunks
     """
+
     if chunk_size is None:
         chunk_size = CHUNK_SIZE
 
     chunks = []
     start = 0
+    text_length = len(text)
 
-    while start < len(text):
+    while start < text_length:
         end = start + chunk_size
 
-        # Try to split at a sentence boundary (. or \n)
-        if end < len(text):
+        # Try to split at sentence boundary
+        if end < text_length:
             split_at = end
+
             for i in range(end, max(start + chunk_size - 150, start), -1):
                 if text[i] in (".", "\n"):
                     split_at = i + 1
                     break
+
             end = split_at
 
         chunk = text[start:end].strip()
+
         if chunk:
             chunks.append(chunk)
-        start = end - overlap
+
+        # Move forward with overlap
+        start = max(end - overlap, 0)
 
     return chunks
